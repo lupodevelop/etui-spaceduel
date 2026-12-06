@@ -216,3 +216,31 @@ pub fn h_brings_the_help_back_and_pauses_test() {
   assert g.help
   assert g.paused
 }
+
+fn won(g: Game) -> Game {
+  Game(..g, duel: Duel(..g.duel, enemy: Ship(..g.duel.enemy, hull: 0)))
+  |> game.update(Tick, g.last + 100)
+}
+
+fn lost(g: Game) -> Game {
+  Game(..g, duel: Duel(..g.duel, player: Ship(..g.duel.player, hull: 0)))
+  |> game.update(Tick, g.last + 100)
+}
+
+pub fn a_win_leads_to_a_tougher_duel_test() {
+  let g = start()
+  let first = g.duel.enemy.max_hull
+  let next = won(g) |> game.update(KeyPress("n"), 200)
+  assert next.round == g.round + 1
+  assert next.duel.enemy.max_hull > first
+  assert next.duel.winner == None
+  assert !next.paused
+}
+
+pub fn a_loss_replays_the_same_duel_test() {
+  let g = start()
+  let again = lost(g) |> game.update(KeyPress("n"), 200)
+  assert again.round == g.round
+  assert again.duel.enemy.max_hull == g.duel.enemy.max_hull
+  assert again.duel.player.hull == again.duel.player.max_hull
+}

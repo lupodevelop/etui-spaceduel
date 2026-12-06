@@ -107,6 +107,13 @@ pub fn player() -> Ship {
   )
 }
 
+/// The enemy of the `round`th duel: each win brings a sturdier one.
+pub fn enemy_for(round: Int) -> Ship {
+  let s = enemy()
+  let hull = s.max_hull + 4 * int.max(round - 1, 0)
+  Ship(..s, hull:, max_hull: hull)
+}
+
 pub fn enemy() -> Ship {
   Ship(
     name: "Grey Lantern",

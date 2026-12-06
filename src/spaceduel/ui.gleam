@@ -53,6 +53,7 @@ pub fn view(g: Game, screen: Rect) -> Buffer {
       |> log_panel(l, g)
       |> prompt(l, g)
       |> help(l)
+      |> ending(l, g)
       |> card(l, g)
   }
 }
@@ -158,8 +159,9 @@ fn title(buf: Buffer, g: Game) -> Buffer {
     None, False -> #("", text)
   }
   put(buf, 1, 0, "SPACEDUEL", fg(ours) |> style.add_modifier(style.bold()))
-  |> put(12, 0, "t+" <> seconds <> "s", fg(grey))
-  |> put(22, 0, state.0, fg(state.1) |> style.add_modifier(style.bold()))
+  |> put(12, 0, "Duel " <> int.to_string(g.round), fg(text))
+  |> put(21, 0, "t+" <> seconds <> "s", fg(grey))
+  |> put(31, 0, state.0, fg(state.1) |> style.add_modifier(style.bold()))
 }
 
 fn ship_panel(buf: Buffer, l: Layout, g: Game, side: Side) -> Buffer {
@@ -605,6 +607,72 @@ fn impacts(buf: Buffer, l: Layout, g: Game) -> Buffer {
     string.to_graphemes(word)
     |> list.index_fold(buf, fn(buf, ch, i) { over(buf, x + i, y, ch, colour) })
   })
+}
+
+// ─── End of a duel ───────────────────────────────────────────────
+
+/// The outcome of a finished duel and what comes next, over the ships.
+fn ending(buf: Buffer, l: Layout, g: Game) -> Buffer {
+  let d = g.duel
+  let hull = fn(s: Ship) {
+    int.to_string(s.hull) <> "/" <> int.to_string(s.max_hull)
+  }
+  let next = ship.enemy_for(g.round + 1)
+  let content = case d.winner {
+    None -> Error(Nil)
+    Some(Player) ->
+      Ok(
+        #(" VICTORY ", good, [
+          #("The " <> d.enemy.name <> " is destroyed.", bold(text)),
+          #(
+            "Duel "
+              <> int.to_string(g.round)
+              <> " won in "
+              <> int.to_string(d.time / 1000)
+              <> " s, your hull at "
+              <> hull(d.player)
+              <> ".",
+            fg(text),
+          ),
+          #("", fg(text)),
+          #(
+            "n   next duel: a sturdier enemy, hull "
+              <> int.to_string(next.max_hull),
+            bold(pick),
+          ),
+          #("q   quit", fg(grey)),
+        ]),
+      )
+    Some(Enemy) ->
+      Ok(
+        #(" DEFEAT ", bad, [
+          #("Your ship is lost.", bold(text)),
+          #("The enemy still had " <> hull(d.enemy) <> " hull.", fg(text)),
+          #("", fg(text)),
+          #("n   try this duel again", bold(pick)),
+          #("q   quit", fg(grey)),
+        ]),
+      )
+  }
+  case content {
+    Error(Nil) -> buf
+    Ok(#(name, colour, lines)) -> {
+      let w = 54
+      let h = list.length(lines) + 2
+      let x = l.player.x + { l.player.w * 2 + 1 - w } / 2
+      let y = l.player.y + { l.player.h - h } / 2
+      let buf =
+        buffer.clear(buf, geometry.rect_new(x, y, w, h))
+        |> frame(layout.Box(x, y, w, h), name, colour)
+      list.index_fold(lines, buf, fn(buf, line, i) {
+        put(buf, x + 2, y + 1 + i, line.0, line.1)
+      })
+    }
+  }
+}
+
+fn bold(c: Color) -> Style {
+  fg(c) |> style.add_modifier(style.bold())
 }
 
 // ─── Help card ───────────────────────────────────────────────────

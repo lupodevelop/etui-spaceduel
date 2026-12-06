@@ -25,7 +25,7 @@ and you can pause whenever you like and give orders while paused.
 | `a` `s` `d` `f` | more power to shields, weapons, engines, oxygen |
 | `z` `x` `c` `v` | less power to the same |
 | esc | drop the selection |
-| `n` | new duel, once this one is over |
+| `n` | once a duel is over: the next one after a win, against a sturdier enemy, or the same one again after a loss |
 | `q` | quit |
 
 With the mouse: click a weapon and then an enemy room, click a crew member

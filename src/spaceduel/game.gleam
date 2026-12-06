@@ -17,6 +17,7 @@ import spaceduel/ship.{type SystemKind, Engines, Oxygen, Shields, Weapons}
 pub type Game {
   Game(
     duel: Duel,
+    round: Int,
     paused: Bool,
     help: Bool,
     crew: Option(Int),
@@ -35,6 +36,7 @@ pub const max_step = 250
 pub fn new(seed: Int, now: Int) -> Game {
   Game(
     duel: duel.new(seed),
+    round: 1,
     paused: True,
     help: True,
     crew: None,
@@ -56,14 +58,7 @@ pub fn update(g: Game, event: InputEvent, now: Int) -> Game {
     KeyPress("h") -> Game(..g, help: True, paused: True)
     KeyPress("esc") if g.help -> Game(..g, help: False)
     KeyPress("esc") -> deselect(g)
-    KeyPress("n") if g.duel.winner != None ->
-      Game(
-        ..new(g.duel.seed, now),
-        width: g.width,
-        height: g.height,
-        paused: False,
-        help: False,
-      )
+    KeyPress("n") if g.duel.winner != None -> next_duel(g, now)
     _ if g.duel.winner != None -> g
     KeyPress(key) -> key_order(g, key)
     MousePress(x, y, button) ->
@@ -74,6 +69,24 @@ pub fn update(g: Game, event: InputEvent, now: Int) -> Game {
       )
     _ -> g
   }
+}
+
+/// After a win, the next round against a sturdier enemy; after a loss, the
+/// same round again.
+fn next_duel(g: Game, now: Int) -> Game {
+  let round = case g.duel.winner {
+    Some(duel.Player) -> g.round + 1
+    _ -> g.round
+  }
+  Game(
+    ..new(g.duel.seed, now),
+    duel: duel.new_round(g.duel.seed, round),
+    round:,
+    width: g.width,
+    height: g.height,
+    paused: False,
+    help: False,
+  )
 }
 
 fn elapse(g: Game, now: Int) -> Game {

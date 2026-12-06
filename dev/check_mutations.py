@@ -44,6 +44,8 @@ MUTATIONS = [
      "seed: int.absolute_value(seed) % 2_147_483_648,", "seed:,"),
     ("enemy aims at weapons first", AI,
      "[Shields, Weapons, Helm]", "[Weapons, Shields, Helm]"),
+    ("a win replays the same duel", GAME,
+     "Some(duel.Player) -> g.round + 1", "Some(duel.Player) -> g.round"),
     ("time runs while paused", GAME,
      "True -> Game(..g, last: now)",
      "True -> Game(..g, last: now, duel: duel.advance(g.duel, ms))"),

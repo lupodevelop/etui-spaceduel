@@ -98,6 +98,11 @@ pub fn new(seed: Int) -> Duel {
   )
 }
 
+/// A duel against the enemy of the `round`th duel.
+pub fn new_round(seed: Int, round: Int) -> Duel {
+  Duel(..new(seed), enemy: ship.enemy_for(round))
+}
+
 pub fn get(d: Duel, side: Side) -> Ship {
   case side {
     Player -> d.player
