@@ -75,6 +75,14 @@ fn summary(name: String, games: List(Duel)) -> Nil {
     <> "/"
     <> int.to_string(ship.player().max_hull),
   )
+  let long = list.filter(games, fn(d) { d.time > 120_000 })
+  let stuck = list.filter(games, fn(d) { d.winner == None })
+  io.println(
+    "  over 2 min "
+    <> int.to_string(list.length(long))
+    <> ", never ended "
+    <> int.to_string(list.length(stuck)),
+  )
   io.println(
     "  seconds per duel "
     <> int.to_string(average(games, fn(d) { d.time / 1000 })),
