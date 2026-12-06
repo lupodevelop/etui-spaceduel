@@ -5,6 +5,7 @@
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import spaceduel/ai
 import spaceduel/ship.{type Ship, type WeaponKind, Crew, Room, Ship, Weapon}
 
 pub type Side {
@@ -33,6 +34,7 @@ pub type Duel {
     winner: Option(Side),
     log: List(String),
     marks: List(Mark),
+    enemy_ai: Bool,
   )
 }
 
@@ -60,6 +62,7 @@ pub fn new(seed: Int) -> Duel {
     winner: None,
     log: [],
     marks: [],
+    enemy_ai: True,
   )
 }
 
@@ -117,6 +120,10 @@ fn run(d: Duel) -> Duel {
 
 fn tick(d: Duel) -> Duel {
   let d = Duel(..d, time: d.time + step)
+  let d = case d.enemy_ai && d.time % 1000 == 0 {
+    True -> Duel(..d, enemy: ai.orders(d.enemy, d.player))
+    False -> d
+  }
   let d =
     d
     |> attack(Player)

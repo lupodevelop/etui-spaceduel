@@ -6,13 +6,14 @@ import spaceduel/ship.{
   Shields, Ship, System, Weapon, Weapons,
 }
 
-// A duel where the enemy crew all stand in the room with no system: nobody
-// pilots or repairs, so every shot that no shield stops lands.
+// A duel where the enemy gives no orders and its crew all stand in the room
+// with no system: nobody pilots or repairs, so every shot no shield stops
+// lands.
 fn duel() -> Duel {
   let d = duel.new(42)
   let assert Ok(idle) = list.find(d.enemy.rooms, fn(r) { r.system == None })
   let crew = list.map(d.enemy.crew, fn(c) { Crew(..c, room: idle.id) })
-  Duel(..d, enemy: Ship(..d.enemy, crew:))
+  Duel(..d, enemy: Ship(..d.enemy, crew:), enemy_ai: False)
 }
 
 fn arm(s: Ship, weapons: List(ship.Weapon)) -> Ship {
