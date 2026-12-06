@@ -73,10 +73,10 @@ pub fn player() -> Ship {
     name: "Halcyon",
     hull: 30,
     max_hull: 30,
-    reactor: 7,
+    reactor: 10,
     systems: [
-      System(Shields, level: 2, power: 2, damage: 0),
-      System(Weapons, level: 3, power: 3, damage: 0),
+      System(Shields, level: 4, power: 4, damage: 0),
+      System(Weapons, level: 4, power: 4, damage: 0),
       System(Engines, level: 2, power: 1, damage: 0),
       System(Oxygen, level: 1, power: 1, damage: 0),
       System(Helm, level: 1, power: 0, damage: 0),
@@ -97,6 +97,7 @@ pub fn player() -> Ship {
     ],
     weapons: [
       Weapon(PulseLaser, charge: 0, target: None),
+      Weapon(HeavyLaser, charge: 0, target: None),
       Weapon(LanceMissile, charge: 0, target: None),
     ],
     layers: 1,
@@ -109,12 +110,12 @@ pub fn player() -> Ship {
 pub fn enemy() -> Ship {
   Ship(
     name: "Grey Lantern",
-    hull: 24,
-    max_hull: 24,
-    reactor: 9,
+    hull: 30,
+    max_hull: 30,
+    reactor: 10,
     systems: [
       System(Shields, level: 4, power: 4, damage: 0),
-      System(Weapons, level: 3, power: 3, damage: 0),
+      System(Weapons, level: 4, power: 4, damage: 0),
       System(Engines, level: 1, power: 1, damage: 0),
       System(Oxygen, level: 1, power: 1, damage: 0),
       System(Helm, level: 1, power: 0, damage: 0),
@@ -135,6 +136,7 @@ pub fn enemy() -> Ship {
     weapons: [
       Weapon(HeavyLaser, charge: 0, target: None),
       Weapon(PulseLaser, charge: 0, target: None),
+      Weapon(HeavyLaser, charge: 0, target: None),
     ],
     layers: 1,
     regen: 0,

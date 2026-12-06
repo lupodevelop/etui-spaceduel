@@ -12,12 +12,20 @@ import spaceduel/ai
 import spaceduel/duel.{type Duel, Duel, Player}
 import spaceduel/ship
 
-fn play(seed: Int, laser: ship.SystemKind, missile: ship.SystemKind) -> Duel {
-  let d = duel.new(seed)
+/// Aim every laser at one enemy room and every missile launcher at another.
+fn aim(d: Duel, laser: ship.SystemKind, missile: ship.SystemKind) -> Duel {
   let assert Ok(a) = ship.room_of(d.enemy, laser)
   let assert Ok(b) = ship.room_of(d.enemy, missile)
-  let d = duel.target(d, 0, a.id) |> duel.target(1, b.id)
-  duel.advance(d, 300_000)
+  list.index_fold(d.player.weapons, d, fn(d, w, i) {
+    case ship.is_missile(w.kind) {
+      True -> duel.target(d, i, b.id)
+      False -> duel.target(d, i, a.id)
+    }
+  })
+}
+
+fn play(seed: Int, laser: ship.SystemKind, missile: ship.SystemKind) -> Duel {
+  duel.new(seed) |> aim(laser, missile) |> duel.advance(300_000)
 }
 
 fn attentive(seed: Int) -> Duel {
@@ -28,15 +36,12 @@ fn think(d: Duel) -> Duel {
   case d.winner, d.time >= 300_000 {
     None, False -> {
       let player = ai.orders(d.player, d.enemy)
-      let assert Ok(shields) = ship.room_of(d.enemy, ship.Shields)
-      let assert Ok(weapons) = ship.room_of(d.enemy, ship.Weapons)
       let laser = case d.enemy.layers == 0 {
-        True -> weapons.id
-        False -> shields.id
+        True -> ship.Weapons
+        False -> ship.Shields
       }
       Duel(..d, player:)
-      |> duel.target(0, laser)
-      |> duel.target(1, shields.id)
+      |> aim(laser, ship.Shields)
       |> duel.advance(1000)
       |> think
     }
