@@ -58,14 +58,17 @@ const wall = Rgb(34, 36, 46)
 /// the enemy's is the same hull mirrored.
 pub fn ship(side: Side, s: Ship, time: Int, marks: List(Mark)) -> Picture {
   let #(gx, gy) = layout.grid_offset(side)
-  let hit_rooms =
+  let blasts =
     list.filter_map(marks, fn(m) {
       case m.side == side && m.outcome == Hit {
-        True -> Ok(m.room)
+        True -> Ok(#(m.room, time - m.at))
         False -> Error(Nil)
       }
     })
-  let flash = list.any(marks, fn(m) { m.side == side && m.outcome == Blocked })
+  let flash =
+    list.any(marks, fn(m) {
+      m.side == side && m.outcome == Blocked && time - m.at < 300
+    })
   let palette = colours(side)
   fn(u, v) {
     let hu = case side {
@@ -79,7 +82,7 @@ pub fn ship(side: Side, s: Ship, time: Int, marks: List(Mark)) -> Picture {
       gu >= 0 && gu < 3 * layout.room_width && v >= top && v < bottom
     case in_grid, gu == 3 * layout.room_width && v >= top && v <= bottom {
       _, True -> Some(wall)
-      True, _ -> Some(floor(s, gu, v - top, u, v, time, hit_rooms))
+      True, _ -> Some(floor(s, gu, v - top, u, v, time, blasts))
       False, False ->
         case v == bottom && gu >= 0 && gu <= 3 * layout.room_width {
           True -> Some(wall)
@@ -120,7 +123,7 @@ fn floor(
   u: Int,
   v: Int,
   time: Int,
-  hit_rooms: List(Int),
+  blasts: List(#(Int, Int)),
 ) -> Color {
   let col = gu / layout.room_width
   let row = gv / { 2 * layout.room_height }
@@ -129,19 +132,39 @@ fn floor(
   case is_wall, list.find(s.rooms, fn(r) { r.col == col && r.row == row }) {
     True, _ -> wall
     False, Error(Nil) -> wall
-    False, Ok(room) ->
-      room_pixel(s, room, u, v, time, list.contains(hit_rooms, room.id))
+    False, Ok(room) -> {
+      let base = room_pixel(s, room, u, v, time)
+      case list.key_find(blasts, room.id) {
+        Ok(age) -> {
+          // Distance from the room's centre, in pixels of the grid.
+          let du = gu - { col * layout.room_width + layout.room_width / 2 }
+          let dv = gv - { row * 2 * layout.room_height + layout.room_height }
+          blast(du * du + dv * dv, age, base)
+        }
+        Error(Nil) -> base
+      }
+    }
   }
 }
 
-fn room_pixel(
-  s: Ship,
-  room: ship.Room,
-  u: Int,
-  v: Int,
-  time: Int,
-  hit: Bool,
-) -> Color {
+/// An explosion growing out of a room's centre: a hot ring that cools from
+/// white to red as it spreads, with smoke left behind it.
+fn blast(distance2: Int, age: Int, base: Color) -> Color {
+  let r = 1 + age / 70
+  let inner = int.max(r - 2, 0)
+  case distance2 <= r * r, distance2 >= inner * inner {
+    True, True ->
+      case age {
+        a if a < 250 -> Rgb(255, 248, 210)
+        a if a < 500 -> Rgb(255, 170, 60)
+        _ -> Rgb(210, 70, 40)
+      }
+    True, False if age > 200 -> Rgb(74, 64, 66)
+    _, _ -> base
+  }
+}
+
+fn room_pixel(s: Ship, room: ship.Room, u: Int, v: Int, time: Int) -> Color {
   let tile = { u + v / 2 } % 2 == 0
   let damaged = case room.system {
     Some(kind) ->
@@ -151,25 +174,24 @@ fn room_pixel(
       }
     None -> False
   }
-  case hit, room.fire, room.breach, damaged {
-    True, _, _, _ -> Rgb(250, 120, 80)
-    _, True, _, _ ->
+  case room.fire, room.breach, damaged {
+    True, _, _ ->
       case { u + v + time / 120 } % 3 {
         0 -> Rgb(255, 120, 30)
         1 -> Rgb(255, 196, 70)
         _ -> Rgb(196, 56, 30)
       }
-    _, _, True, _ ->
+    _, True, _ ->
       case { u * 7 + v * 13 } % 11 == 0 {
         True -> Rgb(190, 200, 255)
         False -> Rgb(16, 22, 50)
       }
-    _, _, _, True ->
+    _, _, True ->
       case tile {
         True -> Rgb(98, 52, 58)
         False -> Rgb(88, 46, 52)
       }
-    _, _, _, _ -> room_floor(tile)
+    _, _, _ -> room_floor(tile)
   }
 }
 

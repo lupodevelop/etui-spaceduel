@@ -18,6 +18,7 @@ pub type Game {
   Game(
     duel: Duel,
     paused: Bool,
+    help: Bool,
     crew: Option(Int),
     weapon: Option(Int),
     last: Int,
@@ -34,7 +35,8 @@ pub const max_step = 250
 pub fn new(seed: Int, now: Int) -> Game {
   Game(
     duel: duel.new(seed),
-    paused: False,
+    paused: True,
+    help: True,
     crew: None,
     weapon: None,
     last: now,
@@ -49,10 +51,19 @@ pub fn update(g: Game, event: InputEvent, now: Int) -> Game {
   case event {
     Resize(width, height) -> Game(..g, width:, height:)
     KeyPress("q") -> Game(..g, quit: True)
+    KeyPress(" ") if g.help -> Game(..g, help: False, paused: False)
     KeyPress(" ") -> Game(..g, paused: !g.paused)
+    KeyPress("h") -> Game(..g, help: True, paused: True)
+    KeyPress("esc") if g.help -> Game(..g, help: False)
     KeyPress("esc") -> deselect(g)
     KeyPress("n") if g.duel.winner != None ->
-      Game(..new(g.duel.seed, now), width: g.width, height: g.height)
+      Game(
+        ..new(g.duel.seed, now),
+        width: g.width,
+        height: g.height,
+        paused: False,
+        help: False,
+      )
     _ if g.duel.winner != None -> g
     KeyPress(key) -> key_order(g, key)
     MousePress(x, y, button) ->

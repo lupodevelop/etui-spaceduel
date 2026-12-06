@@ -10,7 +10,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import spaceduel/art
-import spaceduel/duel.{type Side, Enemy, Miss, Player}
+import spaceduel/duel.{type Side, Enemy, Player}
 import spaceduel/game.{type Game}
 import spaceduel/layout.{type Box, type Layout}
 import spaceduel/ship.{type Ship}
@@ -45,12 +45,21 @@ pub fn view(g: Game, screen: Rect) -> Buffer {
       |> title(g)
       |> ship_panel(l, g, Player)
       |> ship_panel(l, g, Enemy)
+      |> shots(l, g)
+      |> impacts(l, g)
       |> power_panel(l, g)
       |> arms_panel(l, g)
       |> log_panel(l, g)
       |> prompt(l, g)
       |> help(l)
+      |> card(l, g)
   }
+}
+
+/// Time to draw at: the duel's clock plus the part of a step already
+/// waiting, so shots in flight move smoothly between steps.
+fn now(g: Game) -> Int {
+  g.duel.time + g.duel.spare
 }
 
 // ─── Small helpers ───────────────────────────────────────────────
@@ -100,6 +109,13 @@ fn long(kind: ship.SystemKind) -> String {
     ship.Engines -> "Engines"
     ship.Oxygen -> "Oxygen"
     ship.Helm -> "Helm"
+  }
+}
+
+fn who(side: Side) -> String {
+  case side {
+    Player -> "YOU"
+    Enemy -> "ENEMY"
   }
 }
 
@@ -161,7 +177,7 @@ fn ship_panel(buf: Buffer, l: Layout, g: Game, side: Side) -> Buffer {
       <> string.repeat("◇", int.max(max - s.layers, 0))
   }
   let buf =
-    frame(buf, p, " " <> s.name <> " ", accent(side))
+    frame(buf, p, " " <> who(side) <> " · " <> s.name <> " ", accent(side))
     |> put(x, p.y + 1, "Hull    ", fg(grey))
     |> put(x + 8, p.y + 1, bar(s.hull, s.max_hull, 20), fg(hull_colour))
     |> put(
@@ -183,7 +199,7 @@ fn ship_panel(buf: Buffer, l: Layout, g: Game, side: Side) -> Buffer {
       }),
     )
   let #(ox, oy) = layout.ship_origin(l, side)
-  let pic = art.ship(side, s, g.duel.time, g.duel.marks)
+  let pic = art.ship(side, s, now(g), g.duel.marks)
   let buf = art.paint(buf, ox, oy, layout.ship_width, layout.ship_height, pic)
   // Text drawn over the picture takes the colour of the floor beneath it.
   let under = fn(x, y) {
@@ -239,17 +255,9 @@ fn room(
     False, False -> #("", text)
   }
   let buf = on(buf, b.x + b.w - 4, b.y + 3, hazard.0, hazard.1)
-  let buf = case side {
+  case side {
     Enemy -> targets(buf, b, r.id, g, on)
     Player -> buf
-  }
-  case
-    list.find(g.duel.marks, fn(m) {
-      m.side == side && m.room == r.id && m.outcome == Miss
-    })
-  {
-    Ok(_) -> on(buf, b.x + b.w - 4, b.y + 2, "miss", grey)
-    Error(Nil) -> buf
   }
 }
 
@@ -360,13 +368,21 @@ fn arms_panel(buf: Buffer, l: Layout, g: Game) -> Buffer {
         False, True -> fg(text)
         False, False -> fg(dim)
       }
-      let aim = case w.target {
-        Some(id) ->
+      let #(aim, aim_colour) = case on, w.target {
+        False, _ -> #("no power", dim)
+        True, _ if s.missiles == 0 && w.kind == ship.LanceMissile -> #(
+          "no ammo",
+          bad,
+        )
+        True, None -> #("no target", pick)
+        True, Some(id) ->
           case list.find(g.duel.enemy.rooms, fn(r) { r.id == id }) {
-            Ok(ship.Room(system: Some(kind), ..)) -> "→ " <> short(kind)
-            _ -> "→ ?"
+            Ok(ship.Room(system: Some(kind), ..)) -> #(
+              "→ " <> short(kind),
+              text,
+            )
+            _ -> #("→ hull", text)
           }
-        None -> ""
       }
       put(buf, b.x, b.y, label, st)
       |> put(
@@ -378,7 +394,7 @@ fn arms_panel(buf: Buffer, l: Layout, g: Game) -> Buffer {
           False -> dim
         }),
       )
-      |> put(b.x + 23, b.y, aim, fg(pick))
+      |> put(b.x + 23, b.y, aim, fg(aim_colour))
     })
   let rows = layout.crew_rows(l, s)
   let buf = case rows {
@@ -419,17 +435,208 @@ fn log_panel(buf: Buffer, l: Layout, g: Game) -> Buffer {
   g.duel.log
   |> list.take(l.log.h - 2)
   |> list.index_fold(buf, fn(buf, line, i) {
+    let colour = case line.tone {
+      duel.Good -> good
+      duel.Bad -> bad
+      duel.Plain -> grey
+    }
+    let st = case i {
+      0 -> fg(colour) |> style.add_modifier(style.bold())
+      _ -> fg(colour)
+    }
     put(
       buf,
       l.log.x + 1,
       l.log.y + 1 + i,
-      string.slice(line, 0, l.log.w - 2),
-      fg(case i {
-        0 -> text
-        _ -> grey
-      }),
+      string.slice(line.text, 0, l.log.w - 2),
+      st,
     )
   })
+}
+
+// ─── Shots and impacts ───────────────────────────────────────────
+
+/// Middle cell of a room on screen.
+fn room_centre(
+  l: Layout,
+  d: duel.Duel,
+  side: Side,
+  room_id: Int,
+) -> #(Int, Int) {
+  let s = duel.get(d, side)
+  case list.key_find(layout.rooms(l, side, s), room_id) {
+    Ok(b) -> #(b.x + b.w / 2, b.y + b.h / 2)
+    Error(Nil) -> layout.centre(layout.panel(l, side))
+  }
+}
+
+/// Draw `glyph` over whatever is there, keeping the colour beneath so the
+/// ships still show around it.
+fn over(buf: Buffer, x: Int, y: Int, glyph: String, colour: Color) -> Buffer {
+  let beneath = buffer.get_cell(buf, Position(x, y)) |> buffer.cell_bg
+  put(
+    buf,
+    x,
+    y,
+    glyph,
+    fg(colour) |> style.with_bg(beneath) |> style.add_modifier(style.bold()),
+  )
+}
+
+/// Shots in flight, from the firing ship's weapons room to the room aimed at.
+/// Lasers are short bright streaks, missiles a head with a trail of smoke.
+fn shots(buf: Buffer, l: Layout, g: Game) -> Buffer {
+  let d = g.duel
+  let t = now(g)
+  list.fold(d.shots, buf, fn(buf, shot) {
+    let from = shot.from
+    let source = case ship.room_of(duel.get(d, from), ship.Weapons) {
+      Ok(r) -> room_centre(l, d, from, r.id)
+      Error(Nil) -> layout.centre(layout.panel(l, from))
+    }
+    let #(tx, ty) = room_centre(l, d, duel.other(from), shot.room)
+    let #(sx, sy) = source
+    let span = int.max(shot.lands - shot.fired, 1)
+    // Where the shot was `back` thousandths of its flight ago.
+    let at = fn(back) {
+      let f = int.clamp({ t - shot.fired } * 1000 / span - back, 0, 1000)
+      #(sx + { tx - sx } * f / 1000, sy + { ty - sy } * f / 1000)
+    }
+    case t < shot.fired {
+      True -> buf
+      False ->
+        case shot.kind {
+          ship.LanceMissile -> {
+            let head = case from {
+              Player -> "▶"
+              Enemy -> "◀"
+            }
+            let buf =
+              [
+                #(120, Rgb(90, 90, 100)),
+                #(80, Rgb(150, 150, 160)),
+                #(40, Rgb(255, 170, 60)),
+              ]
+              |> list.fold(buf, fn(buf, trail) {
+                let #(x, y) = at(trail.0)
+                over(buf, x, y, "•", trail.1)
+              })
+            let #(x, y) = at(0)
+            over(buf, x, y, head, Rgb(255, 240, 200))
+          }
+          _ -> {
+            let #(hot, cool) = case from {
+              Player -> #(Rgb(180, 255, 190), Rgb(70, 200, 110))
+              Enemy -> #(Rgb(255, 170, 160), Rgb(220, 60, 60))
+            }
+            let cells = case shot.kind {
+              ship.HeavyLaser -> 9
+              _ -> 6
+            }
+            // A solid streak from the head back `cells` cells along the path.
+            let length = int.max(int.absolute_value(tx - sx), 1)
+            let #(hx, hy) = at(0)
+            let #(ex, ey) = at(cells * 1000 / length)
+            let steps = int.max(int.absolute_value(hx - ex), 1)
+            list.repeat(Nil, steps + 1)
+            |> list.index_fold(buf, fn(buf, _, k) {
+              let x = hx + { ex - hx } * k / steps
+              let y = hy + { ey - hy } * k / steps
+              over(buf, x, y, "━", case k < 2 {
+                True -> hot
+                False -> cool
+              })
+            })
+          }
+        }
+    }
+  })
+}
+
+/// What happened where each shot landed: the damage in the room that was
+/// hit, or BLOCKED or MISS at the bow of the ship shot at, where the shot
+/// stopped or flew past.
+fn impacts(buf: Buffer, l: Layout, g: Game) -> Buffer {
+  list.fold(g.duel.marks, buf, fn(buf, m) {
+    let #(x, y) = room_centre(l, g.duel, m.side, m.room)
+    let #(ox, _) = layout.ship_origin(l, m.side)
+    let bow = case m.side {
+      Player -> ox + layout.ship_width - 9
+      Enemy -> ox + 1
+    }
+    let #(word, colour, x) = case m.outcome {
+      duel.Hit -> #("−" <> int.to_string(m.damage), Rgb(255, 90, 70), x + 1)
+      duel.Blocked -> #("BLOCKED", Rgb(170, 215, 255), bow)
+      duel.Miss -> #("MISS", Rgb(210, 210, 220), bow)
+    }
+    string.to_graphemes(word)
+    |> list.index_fold(buf, fn(buf, ch, i) { over(buf, x + i, y, ch, colour) })
+  })
+}
+
+// ─── Help card ───────────────────────────────────────────────────
+
+/// The card over the ships that explains the game, shown at the start and
+/// whenever `h` is pressed.
+fn card(buf: Buffer, l: Layout, g: Game) -> Buffer {
+  case g.help {
+    False -> buf
+    True -> {
+      let d = g.duel
+      let number = fn(s, kind) {
+        case ship.room_of(s, kind) {
+          Ok(r) -> int.to_string(r.id + 1)
+          Error(Nil) -> "?"
+        }
+      }
+      let lines = [
+        #("Destroy the enemy ship before it destroys yours.", text),
+        #("", text),
+        #("WEAPONS fire by themselves once aimed and charged.", ours),
+        #("  1 or 2   pick a weapon, then press an enemy room number", text),
+        #("  0        with a weapon picked: stop it", text),
+        #("CREW run the room they stand in and repair it.", ours),
+        #(
+          "  tab      pick a crew member, then press one of your room numbers",
+          text,
+        ),
+        #(
+          "  Keep someone at the helm (your room "
+            <> number(d.player, ship.Helm)
+            <> ") or you cannot dodge.",
+          text,
+        ),
+        #("POWER from the reactor runs your systems.", ours),
+        #(
+          "  a s d f  more to shields, weapons, engines, oxygen   z x c v  less",
+          text,
+        ),
+        #("", text),
+        #(
+          "Tip: missiles fly through shields. Hit their shields (enemy room "
+            <> number(d.enemy, ship.Shields)
+            <> ")",
+          pick,
+        ),
+        #(
+          "first, then your laser gets through. Watch for fires and breaches.",
+          pick,
+        ),
+        #("space start / resume    h this card    q quit", grey),
+      ]
+      let w = 76
+      let h = list.length(lines) + 2
+      let x = l.player.x + { l.player.w * 2 + 1 - w } / 2
+      let y = l.player.y
+      let box = layout.Box(x, y, w, h)
+      let buf =
+        buffer.clear(buf, rect(box))
+        |> frame(box, " SPACEDUEL · how to play ", pick)
+      list.index_fold(lines, buf, fn(buf, line, i) {
+        put(buf, x + 2, y + 1 + i, line.0, fg(line.1))
+      })
+    }
+  }
 }
 
 /// What to do next, for whatever is selected.

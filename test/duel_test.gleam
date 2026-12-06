@@ -16,6 +16,10 @@ fn duel() -> Duel {
   Duel(..d, enemy: Ship(..d.enemy, crew:), enemy_ai: False)
 }
 
+// Long enough for any shot fired in the first step to land, too short for a
+// weapon to charge again.
+const flight = 1500
+
 fn arm(s: Ship, weapons: List(ship.Weapon)) -> Ship {
   Ship(..s, weapons:)
 }
@@ -83,7 +87,7 @@ pub fn a_shield_layer_stops_one_laser_shot_test() {
   let enemy = Ship(..d.enemy, layers: 1)
   let d =
     Duel(..d, enemy:, player: arm(d.player, [charged(PulseLaser, target)]))
-    |> duel.advance(100)
+    |> duel.advance(flight)
   // Two shots: the first takes the only layer down, the second lands.
   assert d.enemy.layers == 0
   assert d.enemy.hull == d.enemy.max_hull - ship.shot_damage(PulseLaser)
@@ -97,7 +101,7 @@ pub fn an_unshielded_hit_damages_hull_and_system_test() {
   let enemy = Ship(..d.enemy, layers: 0, systems: d.enemy.systems)
   let d =
     Duel(..d, enemy:, player: arm(d.player, [charged(PulseLaser, target)]))
-    |> duel.advance(100)
+    |> duel.advance(flight)
   let shots = ship.shots(PulseLaser) * ship.shot_damage(PulseLaser)
   assert d.enemy.hull == d.enemy.max_hull - shots
   assert level_damage(d.enemy, Weapons) == shots
@@ -109,7 +113,7 @@ pub fn a_missile_ignores_shields_and_uses_ammo_test() {
   let enemy = Ship(..d.enemy, layers: 2)
   let player =
     Ship(..arm(d.player, [charged(LanceMissile, target)]), missiles: 1)
-  let d = Duel(..d, enemy:, player:) |> duel.advance(100)
+  let d = Duel(..d, enemy:, player:) |> duel.advance(flight)
   assert d.enemy.hull == d.enemy.max_hull - ship.shot_damage(LanceMissile)
   assert d.player.missiles == 0
 }
@@ -160,7 +164,7 @@ pub fn a_ship_that_evades_everything_is_never_hit_test() {
       enemy: dodger,
       player: arm(d.player, [charged(PulseLaser, target)]),
     )
-    |> duel.advance(100)
+    |> duel.advance(flight)
   assert d.enemy.hull == d.enemy.max_hull
 }
 
@@ -295,4 +299,18 @@ pub fn the_enemy_can_keep_its_air_running_test() {
   let used = list.fold(e.systems, 0, fn(n, s) { n + s.power })
   assert ship.usable(e, Oxygen) > 0
   assert used <= e.reactor
+}
+
+pub fn a_shot_takes_time_to_land_test() {
+  let d = duel()
+  let target = room_id(d.enemy, Weapons)
+  let enemy = Ship(..d.enemy, layers: 0)
+  let d =
+    Duel(..d, enemy:, player: arm(d.player, [charged(PulseLaser, target)]))
+    |> duel.advance(300)
+  assert d.enemy.hull == d.enemy.max_hull
+  assert d.shots != []
+  let d = duel.advance(d, flight)
+  assert d.enemy.hull < d.enemy.max_hull
+  assert d.shots == []
 }

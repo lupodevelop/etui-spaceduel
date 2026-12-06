@@ -5,6 +5,7 @@
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 import spaceduel/ai
 import spaceduel/ship.{type Ship, type WeaponKind, Crew, Room, Ship, Weapon}
 
@@ -19,9 +20,26 @@ pub type Outcome {
   Blocked
 }
 
-/// Where a shot went, for the screen to flash. `side` is the ship shot at.
+/// Where a shot landed, for the screen to animate. `side` is the ship shot
+/// at, `damage` what a hit took off its hull.
 pub type Mark {
-  Mark(side: Side, room: Int, outcome: Outcome, at: Int)
+  Mark(side: Side, room: Int, outcome: Outcome, damage: Int, at: Int)
+}
+
+/// A shot on its way. It is resolved, hit, miss or blocked, when it lands.
+pub type Shot {
+  Shot(from: Side, kind: WeaponKind, room: Int, fired: Int, lands: Int)
+}
+
+/// Whose news a log line is: good for the player, bad, or neither.
+pub type Tone {
+  Good
+  Bad
+  Plain
+}
+
+pub type Line {
+  Line(text: String, tone: Tone)
 }
 
 pub type Duel {
@@ -32,8 +50,9 @@ pub type Duel {
     time: Int,
     spare: Int,
     winner: Option(Side),
-    log: List(String),
+    log: List(Line),
     marks: List(Mark),
+    shots: List(Shot),
     enemy_ai: Bool,
   )
 }
@@ -48,7 +67,19 @@ const breach_patch_ms = 4000
 
 const repair_ms = 3000
 
-const mark_ms = 600
+/// How long the screen shows where a shot landed.
+pub const mark_ms = 900
+
+/// Time in flight, and the gap between the shots of one volley.
+pub fn flight(kind: WeaponKind) -> Int {
+  case kind {
+    ship.PulseLaser -> 600
+    ship.HeavyLaser -> 700
+    ship.LanceMissile -> 1100
+  }
+}
+
+const volley_gap = 200
 
 const log_lines = 6
 
@@ -62,6 +93,7 @@ pub fn new(seed: Int) -> Duel {
     winner: None,
     log: [],
     marks: [],
+    shots: [],
     enemy_ai: True,
   )
 }
@@ -128,6 +160,7 @@ fn tick(d: Duel) -> Duel {
     d
     |> attack(Player)
     |> attack(Enemy)
+    |> land
     |> upkeep(Player)
     |> upkeep(Enemy)
     |> judge
@@ -147,8 +180,8 @@ fn chance(d: Duel, percent: Int) -> #(Bool, Duel) {
   #(r < percent, Duel(..d, seed:))
 }
 
-fn say(d: Duel, line: String) -> Duel {
-  Duel(..d, log: list.take([line, ..d.log], log_lines))
+fn say(d: Duel, text: String, tone: Tone) -> Duel {
+  Duel(..d, log: list.take([Line(text:, tone:), ..d.log], log_lines))
 }
 
 // ─── Weapons ─────────────────────────────────────────────────────
@@ -170,7 +203,7 @@ fn attack(d: Duel, side: Side) -> Duel {
       case on, w.target {
         False, _ -> #(acc, Weapon(..w, charge: 0))
         True, Some(room) if charge >= full && { !missile || missiles > 0 } -> {
-          let d = volley(d, side, w.kind, room, ship.shots(w.kind))
+          let d = volley(d, side, w.kind, room)
           let missiles = case missile {
             True -> missiles - 1
             False -> missiles
@@ -183,33 +216,93 @@ fn attack(d: Duel, side: Side) -> Duel {
   put(d, side, Ship(..get(d, side), weapons:, missiles:))
 }
 
-fn volley(
-  d: Duel,
-  from: Side,
-  kind: WeaponKind,
-  room: Int,
-  shots: Int,
-) -> Duel {
-  case shots {
-    0 -> d
-    _ -> volley(shot(d, other(from), kind, room), from, kind, room, shots - 1)
-  }
+fn volley(d: Duel, from: Side, kind: WeaponKind, room: Int) -> Duel {
+  let shots =
+    list.repeat(Nil, ship.shots(kind))
+    |> list.index_map(fn(_, i) {
+      Shot(
+        from:,
+        kind:,
+        room:,
+        fired: d.time + i * volley_gap,
+        lands: d.time + i * volley_gap + flight(kind),
+      )
+    })
+  Duel(..d, shots: list.append(d.shots, shots))
 }
 
-fn shot(d: Duel, side: Side, kind: WeaponKind, room_id: Int) -> Duel {
+/// Resolve the shots that arrive in this step.
+fn land(d: Duel) -> Duel {
+  let #(due, flying) = list.partition(d.shots, fn(s) { s.lands <= d.time })
+  list.fold(due, Duel(..d, shots: flying), fn(d, s) {
+    shot(d, s.from, s.kind, s.room)
+  })
+}
+
+fn shot(d: Duel, from: Side, kind: WeaponKind, room_id: Int) -> Duel {
+  let side = other(from)
   let s = get(d, side)
   let #(missed, d) = chance(d, ship.evasion(s))
-  let mark = fn(d: Duel, outcome) {
+  let mark = fn(d: Duel, outcome, damage) {
     Duel(..d, marks: [
-      Mark(side:, room: room_id, outcome:, at: d.time),
+      Mark(side:, room: room_id, outcome:, damage:, at: d.time),
       ..d.marks
     ])
   }
+  let weapon = ship.weapon_name(kind)
+  let #(whose, aimed) = case from {
+    Player -> #("Your ", "enemy ")
+    Enemy -> #("Enemy ", "your ")
+  }
+  let good_for_player = fn(good) {
+    case good == { from == Player } {
+      True -> Good
+      False -> Bad
+    }
+  }
   case missed, !ship.is_missile(kind) && s.layers > 0 {
-    True, _ -> mark(d, Miss)
+    True, _ ->
+      mark(d, Miss, 0)
+      |> say(whose <> weapon <> " misses", good_for_player(False))
     False, True ->
-      put(d, side, Ship(..s, layers: s.layers - 1, regen: 0)) |> mark(Blocked)
-    False, False -> hit(d, side, kind, room_id) |> mark(Hit)
+      put(d, side, Ship(..s, layers: s.layers - 1, regen: 0))
+      |> mark(Blocked, 0)
+      |> say(
+        string.capitalise(aimed)
+          <> "shields stop "
+          <> string.lowercase(whose)
+          <> weapon,
+        good_for_player(False),
+      )
+    False, False -> {
+      let damage = ship.shot_damage(kind)
+      hit(d, side, kind, room_id)
+      |> mark(Hit, damage)
+      |> say(
+        whose
+          <> weapon
+          <> " hits "
+          <> aimed
+          <> room_name(s, room_id)
+          <> " −"
+          <> int.to_string(damage),
+        good_for_player(True),
+      )
+    }
+  }
+}
+
+fn room_name(s: Ship, room_id: Int) -> String {
+  case list.find(s.rooms, fn(r) { r.id == room_id }) {
+    Ok(Room(system: Some(kind), ..)) ->
+      case kind {
+        ship.Shields -> "shields"
+        ship.Weapons -> "weapons"
+        ship.Engines -> "engines"
+        ship.Oxygen -> "oxygen"
+        ship.Helm -> "helm"
+      }
+    _ -> "hull"
   }
 }
 
@@ -248,13 +341,6 @@ fn hit(d: Duel, side: Side, kind: WeaponKind, room_id: Int) -> Duel {
       }
     })
   put(d, side, s)
-  |> say(
-    s.name
-    <> " takes "
-    <> int.to_string(damage)
-    <> " from a "
-    <> ship.weapon_name(kind),
-  )
 }
 
 fn hurt(s: Ship, who: fn(ship.Crew) -> Bool, amount: Int) -> Ship {
@@ -287,7 +373,10 @@ fn upkeep(d: Duel, side: Side) -> Duel {
   let #(alive, dead) = list.partition(s.crew, fn(c) { c.health > 0 })
   let d = put(d, side, Ship(..s, crew: alive))
   list.fold(dead, d, fn(d, c) {
-    say(d, c.name <> " of the " <> s.name <> " is lost")
+    case side {
+      Player -> say(d, c.name <> " of your crew is lost", Bad)
+      Enemy -> say(d, "Enemy crew " <> c.name <> " is lost", Good)
+    }
   })
 }
 
@@ -408,10 +497,10 @@ fn judge(d: Duel) -> Duel {
   case broken(d.player), broken(d.enemy) {
     True, _ ->
       Duel(..d, winner: Some(Enemy))
-      |> say("The " <> d.player.name <> " is lost")
+      |> say("Your ship is lost", Bad)
     False, True ->
       Duel(..d, winner: Some(Player))
-      |> say("The " <> d.enemy.name <> " is beaten")
+      |> say("The enemy ship is beaten", Good)
     False, False -> d
   }
 }

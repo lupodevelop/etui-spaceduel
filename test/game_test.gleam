@@ -11,8 +11,12 @@ const width = 120
 
 const height = 40
 
+// A running game, past the help card, with an enemy that gives no orders.
 fn start() -> Game {
-  let g = game.new(5, 0) |> game.update(Resize(width, height), 0)
+  let g =
+    game.new(5, 0)
+    |> game.update(Resize(width, height), 0)
+    |> game.update(KeyPress(" "), 0)
   Game(..g, duel: Duel(..g.duel, enemy_ai: False))
 }
 
@@ -195,4 +199,20 @@ pub fn escape_drops_the_selection_test() {
   let g = start() |> game.update(KeyPress("tab"), 0)
   let g = game.update(g, KeyPress("esc"), 0)
   assert g.crew == None
+}
+
+pub fn a_new_game_opens_paused_on_the_help_card_test() {
+  let g = game.new(5, 0) |> game.update(Tick, 1000)
+  assert g.help
+  assert g.paused
+  assert g.duel.time == 0
+  let g = game.update(g, KeyPress(" "), 1000)
+  assert !g.help
+  assert !g.paused
+}
+
+pub fn h_brings_the_help_back_and_pauses_test() {
+  let g = start() |> game.update(KeyPress("h"), 0)
+  assert g.help
+  assert g.paused
 }

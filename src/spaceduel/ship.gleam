@@ -109,8 +109,8 @@ pub fn player() -> Ship {
 pub fn enemy() -> Ship {
   Ship(
     name: "Grey Lantern",
-    hull: 20,
-    max_hull: 20,
+    hull: 18,
+    max_hull: 18,
     reactor: 9,
     systems: [
       System(Shields, level: 4, power: 4, damage: 0),
