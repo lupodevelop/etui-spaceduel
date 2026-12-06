@@ -10,7 +10,7 @@ import spaceduel/ship.{type Ship, type SystemKind}
 
 pub const min_width = 92
 
-pub const min_height = 30
+pub const min_height = 26
 
 pub const room_width = 13
 
@@ -46,16 +46,16 @@ pub type Spot {
 
 pub fn layout(width: Int, height: Int) -> Layout {
   let ship_w = { width - 3 } / 2
-  let bottom = 17
-  let bottom_h = height - bottom - 1
+  let bottom = 16
+  let bottom_h = 9
   Layout(
     fits: width >= min_width && height >= min_height,
-    player: Box(1, 1, ship_w, 16),
-    enemy: Box(2 + ship_w, 1, ship_w, 16),
+    player: Box(1, 1, ship_w, 15),
+    enemy: Box(2 + ship_w, 1, ship_w, 15),
     power: Box(1, bottom, 30, bottom_h),
     arms: Box(32, bottom, 34, bottom_h),
     log: Box(67, bottom, width - 68, bottom_h),
-    help: height - 1,
+    help: bottom + bottom_h,
   )
 }
 
@@ -66,12 +66,12 @@ pub fn panel(l: Layout, side: Side) -> Box {
   }
 }
 
-/// The room boxes of one ship, centred in its panel under three stat lines.
+/// The room boxes of one ship, centred in its panel under two stat lines.
 pub fn rooms(l: Layout, side: Side, s: Ship) -> List(#(Int, Box)) {
   let p = panel(l, side)
   let cols = list.fold(s.rooms, 0, fn(n, r) { int.max(n, r.col + 1) })
   let x0 = p.x + { p.w - cols * room_width } / 2
-  let y0 = p.y + 5
+  let y0 = p.y + 4
   list.map(s.rooms, fn(r) {
     #(
       r.id,
