@@ -274,3 +274,25 @@ pub fn targeting_sets_the_player_weapon_test() {
   let assert [_, w] = d.player.weapons
   assert w.target == Some(target)
 }
+
+// Seeds come from the clock, which may be negative on the BEAM. A negative
+// seed would give negative rolls, and every roll would count as a success.
+pub fn any_seed_is_made_usable_test() {
+  assert duel.new(-123_456_789).seed >= 0
+}
+
+// Without a working oxygen system the air thins slowly, so a fight is decided
+// by weapons and not by the air running out on its own.
+pub fn air_lasts_a_while_without_an_oxygen_system_test() {
+  let d = duel()
+  let player = ship.damage_system(d.player, Oxygen, 99)
+  let d = Duel(..d, player:) |> duel.advance(20_000)
+  assert d.player.oxygen >= 85
+}
+
+pub fn the_enemy_can_keep_its_air_running_test() {
+  let e = ship.enemy()
+  let used = list.fold(e.systems, 0, fn(n, s) { n + s.power })
+  assert ship.usable(e, Oxygen) > 0
+  assert used <= e.reactor
+}

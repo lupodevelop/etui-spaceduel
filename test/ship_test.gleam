@@ -49,10 +49,10 @@ pub fn damage_cuts_power_and_blocks_it_test() {
   assert ship.usable(s, Shields) == 0
 }
 
-pub fn repairing_does_not_restore_power_by_itself_test() {
-  let s = ship.player() |> ship.damage_system(Shields, 1)
+pub fn repairing_brings_the_power_back_test() {
+  let s = ship.player()
   let before = ship.usable(s, Shields)
-  let s = ship.repair_system(s, Shields)
+  let s = ship.damage_system(s, Shields, 1) |> ship.repair_system(Shields)
   assert ship.usable(s, Shields) == before
 }
 

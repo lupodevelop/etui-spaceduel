@@ -14,7 +14,8 @@ pub type SystemKind {
 }
 
 /// `level` is the most power the system takes, `damage` takes levels away.
-/// The helm draws no reactor power: it works while it is not fully broken.
+/// Power stays assigned while damaged, so a repaired level works again at
+/// once. The helm draws no reactor power: it works while it is not broken.
 pub type System {
   System(kind: SystemKind, level: Int, power: Int, damage: Int)
 }
@@ -110,12 +111,12 @@ pub fn enemy() -> Ship {
     name: "Grey Lantern",
     hull: 20,
     max_hull: 20,
-    reactor: 6,
+    reactor: 9,
     systems: [
-      System(Shields, level: 2, power: 2, damage: 0),
+      System(Shields, level: 4, power: 4, damage: 0),
       System(Weapons, level: 3, power: 3, damage: 0),
       System(Engines, level: 1, power: 1, damage: 0),
-      System(Oxygen, level: 1, power: 0, damage: 0),
+      System(Oxygen, level: 1, power: 1, damage: 0),
       System(Helm, level: 1, power: 0, damage: 0),
     ],
     rooms: [
@@ -258,16 +259,13 @@ pub fn remove_power(s: Ship, kind: SystemKind) -> Ship {
   })
 }
 
-/// Damage takes levels away, and power above what is left goes back to the
-/// reactor.
 pub fn damage_system(s: Ship, kind: SystemKind, amount: Int) -> Ship {
   update_system(s, kind, fn(sys) {
-    let damage = int.min(sys.damage + amount, sys.level)
-    System(..sys, damage:, power: int.min(sys.power, sys.level - damage))
+    System(..sys, damage: int.min(sys.damage + amount, sys.level))
   })
 }
 
-/// Mends one level. Power has to be put back by hand.
+/// Mends one level.
 pub fn repair_system(s: Ship, kind: SystemKind) -> Ship {
   update_system(s, kind, fn(sys) {
     System(..sys, damage: int.max(sys.damage - 1, 0))

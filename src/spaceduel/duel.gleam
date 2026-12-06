@@ -56,7 +56,7 @@ pub fn new(seed: Int) -> Duel {
   Duel(
     player: ship.player(),
     enemy: ship.enemy(),
-    seed:,
+    seed: int.absolute_value(seed) % 2_147_483_648,
     time: 0,
     spare: 0,
     winner: None,
@@ -377,7 +377,8 @@ fn burn(s: Ship, time: Int) -> Ship {
 }
 
 /// Every half second the oxygen system adds air, breaches and fires take it,
-/// and crew lose health while it is thin.
+/// and crew lose health while it is thin. With no working oxygen system the
+/// air also thins by itself, one point every 2 s.
 fn breathe(s: Ship, time: Int) -> Ship {
   case time % 500 == 0 {
     False -> s
@@ -389,7 +390,10 @@ fn breathe(s: Ship, time: Int) -> Ship {
         - count(fn(r: ship.Room) { r.breach })
         * 3
         - count(fn(r: ship.Room) { r.fire })
-        - 1
+        - case ship.usable(s, ship.Oxygen) == 0 && time % 2000 == 0 {
+          True -> 1
+          False -> 0
+        }
       let s = Ship(..s, oxygen: int.clamp(s.oxygen + delta, 0, 100))
       case s.oxygen < 20 {
         True -> hurt(s, fn(_) { True }, 5)
