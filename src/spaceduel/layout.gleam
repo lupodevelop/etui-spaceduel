@@ -9,7 +9,7 @@ import spaceduel/ship.{type Ship, type SystemKind}
 
 pub const min_width = 102
 
-pub const min_height = 28
+pub const min_height = 29
 
 pub const room_width = 10
 
@@ -52,7 +52,7 @@ pub type Spot {
 pub fn layout(width: Int, height: Int) -> Layout {
   let ship_w = { width - 3 } / 2
   let bottom = 17
-  let bottom_h = 9
+  let bottom_h = 10
   Layout(
     fits: width >= min_width && height >= min_height,
     player: Box(1, 1, ship_w, 16),

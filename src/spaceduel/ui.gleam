@@ -8,6 +8,7 @@ import etui/widgets/block
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import spaceduel/art
 import spaceduel/duel.{type Side, Enemy, Player}
@@ -176,16 +177,19 @@ fn ship_panel(buf: Buffer, l: Layout, g: Game, side: Side) -> Buffer {
       string.repeat("◆", int.min(s.layers, max))
       <> string.repeat("◇", int.max(max - s.layers, 0))
   }
+  let volley = volley_status(s, side)
   let buf =
     frame(buf, p, " " <> who(side) <> " · " <> s.name <> " ", accent(side))
     |> put(x, p.y + 1, "Hull    ", fg(grey))
-    |> put(x + 8, p.y + 1, bar(s.hull, s.max_hull, 20), fg(hull_colour))
+    |> put(x + 8, p.y + 1, bar(s.hull, s.max_hull, 12), fg(hull_colour))
     |> put(
-      x + 29,
+      x + 21,
       p.y + 1,
       int.to_string(s.hull) <> "/" <> int.to_string(s.max_hull),
       fg(text),
     )
+    |> put(x + 28, p.y + 1, "Volley ", fg(grey))
+    |> put(x + 35, p.y + 1, volley.0, fg(volley.1))
     |> put(x, p.y + 2, "Shields ", fg(grey))
     |> put(x + 8, p.y + 2, layers, fg(shield))
     |> put(x + 14, p.y + 2, evade(s), fg(text))
@@ -268,6 +272,35 @@ fn tag(kind: ship.SystemKind) -> String {
     ship.Engines -> "ENGN"
     ship.Oxygen -> "AIR"
     ship.Helm -> "HELM"
+  }
+}
+
+/// Time to a ship's next volley, as a short bar and seconds.
+fn volley_status(s: Ship, side: Side) -> #(String, Color) {
+  case duel.next_volley(s) {
+    Ok(ms) -> {
+      let full =
+        list.zip(s.weapons, duel.in_volley(s))
+        |> list.filter_map(fn(pair) {
+          case pair.1 {
+            True -> Ok(ship.charge_time({ pair.0 }.kind))
+            False -> Error(Nil)
+          }
+        })
+        |> list.max(int.compare)
+        |> result.unwrap(1)
+      let tenths = { ms + 99 } / 100
+      #(
+        bar(full - ms, full, 5)
+          <> " "
+          <> int.to_string(tenths / 10)
+          <> "."
+          <> int.to_string(tenths % 10)
+          <> "s",
+        accent(side),
+      )
+    }
+    Error(Nil) -> #("idle", grey)
   }
 }
 
@@ -593,7 +626,12 @@ fn card(buf: Buffer, l: Layout, g: Game) -> Buffer {
         #("Destroy the enemy ship before it destroys yours.", text),
         #("", text),
         #("WEAPONS fire by themselves once aimed and charged.", ours),
-        #("  1 or 2   pick a weapon, then press an enemy room number", text),
+        #(
+          "  "
+            <> weapon_keys(d.player)
+            <> "    pick a weapon, then press an enemy room number",
+          text,
+        ),
         #("  0        with a weapon picked: stop it", text),
         #("CREW run the room they stand in and repair it.", ours),
         #(
@@ -642,8 +680,13 @@ fn card(buf: Buffer, l: Layout, g: Game) -> Buffer {
 /// What to do next, for whatever is selected.
 fn prompt(buf: Buffer, l: Layout, g: Game) -> Buffer {
   let d = g.duel
+  let s = d.player
   let rooms = "1–" <> int.to_string(list.length(d.enemy.rooms))
   let idle = list.all(d.player.weapons, fn(w) { option.is_none(w.target) })
+  let incoming = case duel.next_volley(d.enemy) {
+    Ok(ms) -> ms <= 2500
+    Error(Nil) -> False
+  }
   let #(line, colour) = case d.winner, g.weapon, g.crew {
     Some(Player), _, _ -> #("Victory. Press n for a new duel, q to quit.", good)
     Some(Enemy), _, _ -> #(
@@ -667,15 +710,28 @@ fn prompt(buf: Buffer, l: Layout, g: Game) -> Buffer {
       pick,
     )
     None, None, None if idle -> #(
-      "Your weapons have no target. Press 1 or 2 to pick one, then an enemy room number.",
+      "Your weapons have no target. Press "
+        <> weapon_keys(s)
+        <> " to pick one, then an enemy room number.",
       pick,
     )
+    None, None, None if incoming -> #(
+      "Enemy volley coming: keep shields powered, someone at the helm, or hit their WEAPONS.",
+      bad,
+    )
     None, None, None -> #(
-      "space pause · 1/2 aim a weapon · tab pick crew · power +a s d f −z x c v · q quit",
+      "space pause · "
+        <> weapon_keys(s)
+        <> " aim a weapon · tab pick crew · power +a s d f −z x c v · q quit",
       text,
     )
   }
   put(buf, 1, l.prompt, line, fg(colour))
+}
+
+/// The keys that pick a weapon, such as "1–3".
+fn weapon_keys(s: Ship) -> String {
+  "1–" <> int.to_string(list.length(s.weapons))
 }
 
 fn weapon_label(s: Ship, i: Int) -> String {
