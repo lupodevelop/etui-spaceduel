@@ -47,6 +47,10 @@ MUTATIONS = [
      "True -> Game(..g, last: now, duel: duel.advance(g.duel, ms))"),
     ("a stall skips the fight", GAME,
      "int.clamp(now - g.last, 0, max_step)", "int.max(now - g.last, 0)"),
+    ("numbers no longer pick a weapon", GAME,
+     "None, None -> pick_weapon(g, n - 1)", "None, None -> g"),
+    ("rooms numbered from 0", GAME,
+     "r.id + 1 == n", "r.id == n"),
     ("crew cannot be clicked in their room", LAYOUT,
      "    fn() { find(crew_marks(l, Player, d.player), OwnCrew) },\n", ""),
 ]

@@ -1,4 +1,5 @@
 import etui/backend.{KeyPress, MouseLeft, MousePress, MouseRight, Resize, Tick}
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import spaceduel/duel.{Duel, Enemy, Player}
@@ -147,4 +148,51 @@ pub fn a_new_duel_only_after_the_end_test() {
 pub fn q_quits_test() {
   let g = start() |> game.update(KeyPress("q"), 0)
   assert g.quit
+}
+
+fn key_for_room(s: ship.Ship, kind) -> String {
+  let assert Ok(room) = ship.room_of(s, kind)
+  int.to_string(room.id + 1)
+}
+
+pub fn with_a_weapon_picked_a_number_aims_it_test() {
+  let g = start() |> game.update(KeyPress("1"), 0)
+  let g = game.update(g, KeyPress(key_for_room(g.duel.enemy, Shields)), 0)
+  let assert Ok(room) = ship.room_of(g.duel.enemy, Shields)
+  let assert [w, ..] = g.duel.player.weapons
+  assert w.target == Some(room.id)
+  assert g.weapon == None
+}
+
+pub fn with_a_weapon_picked_zero_stops_it_test() {
+  let g = start()
+  let assert Ok(room) = ship.room_of(g.duel.enemy, Shields)
+  let g = Game(..g, duel: duel.target(g.duel, 0, room.id))
+  let g = g |> game.update(KeyPress("1"), 0) |> game.update(KeyPress("0"), 0)
+  let assert [w, ..] = g.duel.player.weapons
+  assert w.target == None
+}
+
+pub fn tab_walks_through_the_crew_test() {
+  let assert [first, second, ..] = start().duel.player.crew
+  let g = start() |> game.update(KeyPress("tab"), 0)
+  assert g.crew == Some(first.id)
+  let g = game.update(g, KeyPress("tab"), 0)
+  assert g.crew == Some(second.id)
+}
+
+pub fn with_crew_picked_a_number_sends_them_test() {
+  let g = start() |> game.update(KeyPress("tab"), 0)
+  let assert Some(id) = g.crew
+  let g = game.update(g, KeyPress(key_for_room(g.duel.player, Engines)), 0)
+  let assert Ok(engines) = ship.room_of(g.duel.player, Engines)
+  let assert Ok(moved) = list.find(g.duel.player.crew, fn(c) { c.id == id })
+  assert moved.room == engines.id
+  assert g.crew == None
+}
+
+pub fn escape_drops_the_selection_test() {
+  let g = start() |> game.update(KeyPress("tab"), 0)
+  let g = game.update(g, KeyPress("esc"), 0)
+  assert g.crew == None
 }

@@ -7,6 +7,7 @@ import etui/backend.{
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import spaceduel/duel.{type Duel}
 import spaceduel/layout.{
   EnemyRoom, Nowhere, OwnCrew, OwnRoom, PowerBar, WeaponSlot,
@@ -86,11 +87,56 @@ fn key_order(g: Game, key: String) -> Game {
     "c" -> power(g, Engines, ship.remove_power)
     "f" -> power(g, Oxygen, ship.add_power)
     "v" -> power(g, Oxygen, ship.remove_power)
+    "tab" -> next_crew(g)
     _ ->
       case int.parse(key) {
-        Ok(n) -> pick_weapon(g, n - 1)
+        Ok(n) -> number(g, n)
         Error(Nil) -> g
       }
+  }
+}
+
+/// A number means what the selection asks for: a room for a picked weapon or
+/// crew member, otherwise a weapon. Rooms are numbered from 1; 0 stops the
+/// picked weapon.
+fn number(g: Game, n: Int) -> Game {
+  let d = g.duel
+  case g.weapon, g.crew {
+    Some(i), _ if n == 0 ->
+      Game(..deselect(g), duel: duel.aim(d, duel.Player, i, None))
+    Some(i), _ ->
+      case room_numbered(d.enemy, n) {
+        Ok(room) -> Game(..deselect(g), duel: duel.target(d, i, room))
+        Error(Nil) -> g
+      }
+    None, Some(id) ->
+      case room_numbered(d.player, n) {
+        Ok(room) ->
+          Game(
+            ..deselect(g),
+            duel: duel.Duel(..d, player: ship.send_crew(d.player, id, room)),
+          )
+        Error(Nil) -> g
+      }
+    None, None -> pick_weapon(g, n - 1)
+  }
+}
+
+fn room_numbered(s: ship.Ship, n: Int) -> Result(Int, Nil) {
+  list.find(s.rooms, fn(r) { r.id + 1 == n })
+  |> result.map(fn(r) { r.id })
+}
+
+/// Select the crew member after the selected one, or the first.
+fn next_crew(g: Game) -> Game {
+  let ids = list.map(g.duel.player.crew, fn(c) { c.id })
+  let after = case g.crew {
+    Some(id) -> list.drop_while(ids, fn(x) { x != id }) |> list.drop(1)
+    None -> ids
+  }
+  case after, ids {
+    [id, ..], _ | [], [id, ..] -> Game(..g, crew: Some(id), weapon: None)
+    [], [] -> g
   }
 }
 
