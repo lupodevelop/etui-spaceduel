@@ -18,6 +18,7 @@ pub type Game {
     duel: Duel,
     round: Int,
     paused: Bool,
+    intro: Bool,
     help: Bool,
     crew: Option(Int),
     weapon: Option(Int),
@@ -36,6 +37,7 @@ pub fn new(seed: Int, now: Int) -> Game {
     duel: duel.new(seed),
     round: 1,
     paused: True,
+    intro: True,
     help: True,
     crew: None,
     weapon: None,
@@ -51,6 +53,8 @@ pub fn update(g: Game, event: InputEvent, now: Int) -> Game {
   case event {
     Resize(width, height) -> Game(..g, width:, height:)
     KeyPress("q") -> Game(..g, quit: True)
+    KeyPress(" ") | KeyPress("enter") if g.intro -> Game(..g, intro: False)
+    _ if g.intro -> g
     KeyPress(" ") if g.help -> Game(..g, help: False, paused: False)
     KeyPress(" ") -> Game(..g, paused: !g.paused)
     KeyPress("h") -> Game(..g, help: True, paused: True)
@@ -82,6 +86,7 @@ fn next_duel(g: Game, now: Int) -> Game {
     width: g.width,
     height: g.height,
     paused: False,
+    intro: False,
     help: False,
   )
 }

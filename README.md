@@ -1,7 +1,7 @@
-# etui-spaceduel
+<p align="center"><img src="assets/title.png" alt="Space Duel" width="480"></p>
 
 A real-time starship duel in the terminal, drawn in pixel art with
-[etui](https://hex.pm/packages/etui).
+[etui](https://hex.pm/packages/etui). An FTL-like experience.
 
 ![A duel in progress](assets/duel.gif)
 

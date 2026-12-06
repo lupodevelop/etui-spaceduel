@@ -25,11 +25,12 @@ pub fn main() -> Nil {
       ui.view,
       fn(event, g) { game.update(g, event, monotonic(Millisecond)) },
       fn(g) { g.quit },
-      // 20 frames a second while fighting, otherwise wait for input.
+      // Animate the title and the fight; otherwise wait for input.
       fn(g: game.Game) {
-        case g.paused || g.duel.winner != None {
-          True -> 60_000
-          False -> 50
+        case g.intro, g.paused || g.duel.winner != None {
+          True, _ -> 150
+          False, True -> 60_000
+          False, False -> 50
         }
       },
     )

@@ -17,6 +17,7 @@ fn start() -> Game {
     game.new(5, 0)
     |> game.update(Resize(width, height), 0)
     |> game.update(KeyPress(" "), 0)
+    |> game.update(KeyPress(" "), 0)
   Game(..g, duel: Duel(..g.duel, enemy_ai: False))
 }
 
@@ -201,11 +202,15 @@ pub fn escape_drops_the_selection_test() {
   assert g.crew == None
 }
 
-pub fn a_new_game_opens_paused_on_the_help_card_test() {
+pub fn a_new_game_opens_on_the_title_then_the_help_card_test() {
   let g = game.new(5, 0) |> game.update(Tick, 1000)
-  assert g.help
+  assert g.intro
   assert g.paused
   assert g.duel.time == 0
+  let g = game.update(g, KeyPress(" "), 1000)
+  assert !g.intro
+  assert g.help
+  assert g.paused
   let g = game.update(g, KeyPress(" "), 1000)
   assert !g.help
   assert !g.paused

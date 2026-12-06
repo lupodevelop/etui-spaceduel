@@ -14,6 +14,7 @@ import spaceduel/duel.{type Side, Enemy, Player}
 import spaceduel/game.{type Game}
 import spaceduel/layout.{type Box, type Layout}
 import spaceduel/ship.{type Ship}
+import spaceduel/title
 
 const grey = Rgb(110, 116, 138)
 
@@ -38,9 +39,10 @@ const pick = Rgb(255, 214, 90)
 pub fn view(g: Game, screen: Rect) -> Buffer {
   let buf = buffer.buffer_new(screen)
   let l = layout.layout(g.width, g.height)
-  case l.fits {
-    False -> too_small(buf, g)
-    True ->
+  case l.fits, g.intro {
+    False, _ -> too_small(buf, g)
+    True, True -> title.draw(buf, g.width, g.height, g.last)
+    True, False ->
       buf
       |> title(g)
       |> ship_panel(l, g, Player)
