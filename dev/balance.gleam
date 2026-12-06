@@ -1,12 +1,15 @@
-//// Plays many duels with two simple player plans that never touch power or
-//// crew, and prints how often and how easily the player wins with each.
+//// Plays many duels with simple player plans and prints how often and how
+//// easily the player wins with each. The passive plans never touch power or
+//// crew; the attentive one runs its ship like the enemy captain does and
+//// switches the laser to the enemy weapons once their shields are down.
 //// `gleam run -m balance`
 
 import gleam/int
 import gleam/io
 import gleam/list
-import gleam/option.{Some}
-import spaceduel/duel.{type Duel, Player}
+import gleam/option.{None, Some}
+import spaceduel/ai
+import spaceduel/duel.{type Duel, Duel, Player}
 import spaceduel/ship
 
 fn play(seed: Int, laser: ship.SystemKind, missile: ship.SystemKind) -> Duel {
@@ -17,15 +20,46 @@ fn play(seed: Int, laser: ship.SystemKind, missile: ship.SystemKind) -> Duel {
   duel.advance(d, 300_000)
 }
 
+fn attentive(seed: Int) -> Duel {
+  think(duel.new(seed))
+}
+
+fn think(d: Duel) -> Duel {
+  case d.winner, d.time >= 300_000 {
+    None, False -> {
+      let player = ai.orders(d.player, d.enemy)
+      let assert Ok(shields) = ship.room_of(d.enemy, ship.Shields)
+      let assert Ok(weapons) = ship.room_of(d.enemy, ship.Weapons)
+      let laser = case d.enemy.layers == 0 {
+        True -> weapons.id
+        False -> shields.id
+      }
+      Duel(..d, player:)
+      |> duel.target(0, laser)
+      |> duel.target(1, shields.id)
+      |> duel.advance(1000)
+      |> think
+    }
+    _, _ -> d
+  }
+}
+
 pub fn main() -> Nil {
+  summary("attentive", list.map(seeds(), attentive))
   report("both on shields", ship.Shields, ship.Shields)
   report("laser on shields, missile on weapons", ship.Shields, ship.Weapons)
   report("laser on weapons, missile on shields", ship.Weapons, ship.Shields)
 }
 
+fn seeds() -> List(Int) {
+  list.repeat(Nil, 200) |> list.index_map(fn(_, i) { i + 1 })
+}
+
 fn report(name: String, laser: ship.SystemKind, missile: ship.SystemKind) {
-  let seeds = list.repeat(Nil, 200) |> list.index_map(fn(_, i) { i + 1 })
-  let games = list.map(seeds, play(_, laser, missile))
+  summary(name, list.map(seeds(), play(_, laser, missile)))
+}
+
+fn summary(name: String, games: List(Duel)) -> Nil {
   io.println(name)
   let won = list.filter(games, fn(d) { d.winner == Some(Player) })
   let average = fn(ds: List(Duel), f: fn(Duel) -> Int) {

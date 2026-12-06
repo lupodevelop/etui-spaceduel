@@ -163,7 +163,7 @@ pub fn charge_time(kind: WeaponKind) -> Int {
   case kind {
     PulseLaser -> 9000
     LanceMissile -> 11_000
-    HeavyLaser -> 10_000
+    HeavyLaser -> 12_000
   }
 }
 

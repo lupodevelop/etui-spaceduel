@@ -308,17 +308,17 @@ fn room_name(s: Ship, room_id: Int) -> String {
 
 fn fire_chance(kind: WeaponKind) -> Int {
   case kind {
-    ship.PulseLaser -> 15
-    ship.HeavyLaser -> 30
-    ship.LanceMissile -> 20
+    ship.PulseLaser -> 6
+    ship.HeavyLaser -> 12
+    ship.LanceMissile -> 10
   }
 }
 
 fn breach_chance(kind: WeaponKind) -> Int {
   case kind {
-    ship.PulseLaser -> 5
-    ship.HeavyLaser -> 10
-    ship.LanceMissile -> 30
+    ship.PulseLaser -> 0
+    ship.HeavyLaser -> 5
+    ship.LanceMissile -> 15
   }
 }
 
@@ -330,7 +330,7 @@ fn hit(d: Duel, side: Side, kind: WeaponKind, room_id: Int) -> Duel {
     Ok(Room(system: Some(kind), ..)) -> ship.damage_system(s, kind, damage)
     _ -> s
   }
-  let s = hurt(s, fn(c) { c.room == room_id && c.walk == 0 }, 15)
+  let s = hurt(s, fn(c) { c.room == room_id && c.walk == 0 }, 10)
   let #(burns, d) = chance(d, fire_chance(kind))
   let #(breaks, d) = chance(d, breach_chance(kind))
   let s =
