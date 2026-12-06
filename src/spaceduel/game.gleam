@@ -1,6 +1,5 @@
-//// The game around the duel: pause, the help card, the picked weapon, and
-//// what keys and clicks do. `update` is given the current time, so it stays
-//// pure and testable.
+//// The game around the duel: pause, selection, and what keys and clicks do.
+//// `update` is given the current time, so it stays pure and testable.
 
 import etui/backend.{
   type InputEvent, KeyPress, MouseLeft, MousePress, MouseRight, Resize,
@@ -8,15 +7,19 @@ import etui/backend.{
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import spaceduel/duel.{type Duel}
-import spaceduel/layout.{EnemyRoom, EvadeButton, Nowhere, WeaponSlot}
-import spaceduel/ship
+import spaceduel/layout.{
+  EnemyRoom, Nowhere, OwnCrew, OwnRoom, PowerBar, WeaponSlot,
+}
+import spaceduel/ship.{type SystemKind, Engines, Oxygen, Shields, Weapons}
 
 pub type Game {
   Game(
     duel: Duel,
     paused: Bool,
     help: Bool,
+    crew: Option(Int),
     weapon: Option(Int),
     last: Int,
     width: Int,
@@ -29,12 +32,12 @@ pub type Game {
 /// resumes where it was instead of jumping ahead.
 pub const max_step = 250
 
-/// A new game opens paused on the help card.
 pub fn new(seed: Int, now: Int) -> Game {
   Game(
     duel: duel.new(seed),
     paused: True,
     help: True,
+    crew: None,
     weapon: None,
     last: now,
     width: 0,
@@ -52,7 +55,7 @@ pub fn update(g: Game, event: InputEvent, now: Int) -> Game {
     KeyPress(" ") -> Game(..g, paused: !g.paused)
     KeyPress("h") -> Game(..g, help: True, paused: True)
     KeyPress("esc") if g.help -> Game(..g, help: False)
-    KeyPress("esc") -> Game(..g, weapon: None)
+    KeyPress("esc") -> deselect(g)
     KeyPress("n") if g.duel.winner != None ->
       Game(
         ..new(g.duel.seed, now),
@@ -62,12 +65,7 @@ pub fn update(g: Game, event: InputEvent, now: Int) -> Game {
         help: False,
       )
     _ if g.duel.winner != None -> g
-    KeyPress("e") -> Game(..g, duel: duel.evade(g.duel, duel.Player))
-    KeyPress(key) ->
-      case int.parse(key) {
-        Ok(n) -> number(g, n)
-        Error(Nil) -> g
-      }
+    KeyPress(key) -> key_order(g, key)
     MousePress(x, y, button) ->
       click(
         g,
@@ -86,39 +84,115 @@ fn elapse(g: Game, now: Int) -> Game {
   }
 }
 
-/// A number picks a weapon, or with a weapon picked, the enemy room to aim
-/// it at. Rooms are numbered from 1; 0 stops the weapon.
-fn number(g: Game, n: Int) -> Game {
-  case g.weapon {
-    Some(i) if n == 0 -> aim(g, i, None)
-    Some(i) ->
-      case ship.room(g.duel.enemy, n - 1) {
-        Ok(room) -> aim(g, i, Some(room.id))
+fn deselect(g: Game) -> Game {
+  Game(..g, crew: None, weapon: None)
+}
+
+fn key_order(g: Game, key: String) -> Game {
+  case key {
+    "a" -> power(g, Shields, ship.add_power)
+    "z" -> power(g, Shields, ship.remove_power)
+    "s" -> power(g, Weapons, ship.add_power)
+    "x" -> power(g, Weapons, ship.remove_power)
+    "d" -> power(g, Engines, ship.add_power)
+    "c" -> power(g, Engines, ship.remove_power)
+    "f" -> power(g, Oxygen, ship.add_power)
+    "v" -> power(g, Oxygen, ship.remove_power)
+    "tab" -> next_crew(g)
+    _ ->
+      case int.parse(key) {
+        Ok(n) -> number(g, n)
         Error(Nil) -> g
       }
-    None -> pick_weapon(g, n - 1)
   }
 }
 
-fn aim(g: Game, index: Int, room: Option(Int)) -> Game {
-  Game(..g, weapon: None, duel: duel.target(g.duel, index, room))
+/// A number means what the selection asks for: a room for a picked weapon or
+/// crew member, otherwise a weapon. Rooms are numbered from 1; 0 stops the
+/// picked weapon.
+fn number(g: Game, n: Int) -> Game {
+  let d = g.duel
+  case g.weapon, g.crew {
+    Some(i), _ if n == 0 ->
+      Game(..deselect(g), duel: duel.aim(d, duel.Player, i, None))
+    Some(i), _ ->
+      case room_numbered(d.enemy, n) {
+        Ok(room) -> Game(..deselect(g), duel: duel.target(d, i, room))
+        Error(Nil) -> g
+      }
+    None, Some(id) ->
+      case room_numbered(d.player, n) {
+        Ok(room) ->
+          Game(
+            ..deselect(g),
+            duel: duel.Duel(..d, player: ship.send_crew(d.player, id, room)),
+          )
+        Error(Nil) -> g
+      }
+    None, None -> pick_weapon(g, n - 1)
+  }
+}
+
+fn room_numbered(s: ship.Ship, n: Int) -> Result(Int, Nil) {
+  list.find(s.rooms, fn(r) { r.id + 1 == n })
+  |> result.map(fn(r) { r.id })
+}
+
+/// Select the crew member after the selected one, or the first.
+fn next_crew(g: Game) -> Game {
+  let ids = list.map(g.duel.player.crew, fn(c) { c.id })
+  let after = case g.crew {
+    Some(id) -> list.drop_while(ids, fn(x) { x != id }) |> list.drop(1)
+    None -> ids
+  }
+  case after, ids {
+    [id, ..], _ | [], [id, ..] -> Game(..g, crew: Some(id), weapon: None)
+    [], [] -> g
+  }
+}
+
+fn power(
+  g: Game,
+  kind: SystemKind,
+  change: fn(ship.Ship, SystemKind) -> ship.Ship,
+) -> Game {
+  let d = g.duel
+  Game(..g, duel: duel.Duel(..d, player: change(d.player, kind)))
 }
 
 fn pick_weapon(g: Game, index: Int) -> Game {
-  case index >= 0 && index < list.length(g.duel.player.weapons) {
-    True -> Game(..g, weapon: Some(index))
+  let count = list.length(g.duel.player.weapons)
+  case index >= 0 && index < count {
+    True -> Game(..g, weapon: Some(index), crew: None)
     False -> g
   }
 }
 
 fn click(g: Game, spot: layout.Spot, button) -> Game {
-  case spot, button, g.weapon {
-    WeaponSlot(i), MouseLeft, _ -> pick_weapon(g, i)
-    WeaponSlot(i), MouseRight, _ -> aim(g, i, None)
-    EnemyRoom(room), MouseLeft, Some(i) -> aim(g, i, Some(room))
-    EvadeButton, MouseLeft, _ ->
-      Game(..g, duel: duel.evade(g.duel, duel.Player))
-    Nowhere, _, _ -> Game(..g, weapon: None)
-    _, _, _ -> g
+  case spot, button {
+    PowerBar(kind), MouseLeft -> power(g, kind, ship.add_power)
+    PowerBar(kind), MouseRight -> power(g, kind, ship.remove_power)
+    WeaponSlot(i), MouseLeft -> pick_weapon(g, i)
+    WeaponSlot(i), MouseRight ->
+      Game(..g, duel: duel.aim(g.duel, duel.Player, i, None))
+    OwnCrew(id), MouseLeft -> Game(..g, crew: Some(id), weapon: None)
+    OwnRoom(room), MouseLeft ->
+      case g.crew {
+        Some(id) -> {
+          let d = g.duel
+          Game(
+            ..deselect(g),
+            duel: duel.Duel(..d, player: ship.send_crew(d.player, id, room)),
+          )
+        }
+        None -> g
+      }
+    EnemyRoom(room), MouseLeft ->
+      case g.weapon {
+        Some(i) -> Game(..deselect(g), duel: duel.target(g.duel, i, room))
+        None -> g
+      }
+    Nowhere, _ -> deselect(g)
+    _, _ -> g
   }
 }
