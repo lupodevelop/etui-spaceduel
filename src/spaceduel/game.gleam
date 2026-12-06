@@ -1,5 +1,4 @@
-//// The game around the duel: pause, selection, and what keys and clicks do.
-//// `update` is given the current time, so it stays pure and testable.
+//// Pause, selection and input. `update` takes the time, so it stays pure.
 
 import etui/backend.{
   type InputEvent, KeyPress, MouseLeft, MousePress, MouseRight, Resize,
@@ -29,8 +28,7 @@ pub type Game {
   )
 }
 
-/// The most time one update moves the duel, in ms. After a stall the fight
-/// resumes where it was instead of jumping ahead.
+/// Most ms one update advances, so a stall does not skip the fight.
 pub const max_step = 250
 
 pub fn new(seed: Int, now: Int) -> Game {
@@ -71,8 +69,7 @@ pub fn update(g: Game, event: InputEvent, now: Int) -> Game {
   }
 }
 
-/// After a win, the next round against a sturdier enemy; after a loss, the
-/// same round again.
+/// Next round after a win, same round after a loss.
 fn next_duel(g: Game, now: Int) -> Game {
   let round = case g.duel.winner {
     Some(duel.Player) -> g.round + 1
@@ -120,9 +117,8 @@ fn key_order(g: Game, key: String) -> Game {
   }
 }
 
-/// A number means what the selection asks for: a room for a picked weapon or
-/// crew member, otherwise a weapon. Rooms are numbered from 1; 0 stops the
-/// picked weapon.
+/// A number picks a weapon, or a room (from 1) for the selection.
+/// 0 stops the picked weapon.
 fn number(g: Game, n: Int) -> Game {
   let d = g.duel
   case g.weapon, g.crew {
@@ -151,7 +147,7 @@ fn room_numbered(s: ship.Ship, n: Int) -> Result(Int, Nil) {
   |> result.map(fn(r) { r.id })
 }
 
-/// Select the crew member after the selected one, or the first.
+/// Select the next crew member.
 fn next_crew(g: Game) -> Game {
   let ids = list.map(g.duel.player.crew, fn(c) { c.id })
   let after = case g.crew {

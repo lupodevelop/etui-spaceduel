@@ -1,5 +1,4 @@
-//// Draws the game into an etui buffer. Positions come from
-//// `spaceduel/layout`; this module only decides what each place looks like.
+//// Draws the game into an etui buffer.
 
 import etui/buffer.{type Buffer}
 import etui/geometry.{type Rect, Position}
@@ -58,13 +57,10 @@ pub fn view(g: Game, screen: Rect) -> Buffer {
   }
 }
 
-/// Time to draw at: the duel's clock plus the part of a step already
-/// waiting, so shots in flight move smoothly between steps.
+/// Draw time, between steps, so shots move smoothly.
 fn now(g: Game) -> Int {
   g.duel.time + g.duel.spare
 }
-
-// ─── Small helpers ───────────────────────────────────────────────
 
 fn fg(c: Color) -> Style {
   style.default_style() |> style.with_fg(c)
@@ -127,8 +123,6 @@ fn accent(side: Side) -> Color {
     Enemy -> theirs
   }
 }
-
-// ─── Parts of the screen ─────────────────────────────────────────
 
 fn too_small(buf: Buffer, g: Game) -> Buffer {
   let need =
@@ -207,7 +201,7 @@ fn ship_panel(buf: Buffer, l: Layout, g: Game, side: Side) -> Buffer {
   let #(ox, oy) = layout.ship_origin(l, side)
   let pic = art.ship(side, s, now(g), g.duel.marks)
   let buf = art.paint(buf, ox, oy, layout.ship_width, layout.ship_height, pic)
-  // Text drawn over the picture takes the colour of the floor beneath it.
+  // Text over the picture keeps the floor colour behind it.
   let under = fn(x, y) {
     pic(x - ox, { y - oy } * 2 + 1) |> option.unwrap(style.Default)
   }
@@ -228,8 +222,7 @@ fn ship_panel(buf: Buffer, l: Layout, g: Game, side: Side) -> Buffer {
   })
 }
 
-/// The words on a room: its number and system, the system's power, what is
-/// wrong with it, and on enemy rooms the player's weapons aimed there.
+/// Room label, power, hazards and, on enemy rooms, our aim.
 fn room(
   buf: Buffer,
   b: Box,
@@ -277,7 +270,7 @@ fn tag(kind: ship.SystemKind) -> String {
   }
 }
 
-/// Time to a ship's next volley, as a short bar and seconds.
+/// Next volley as a bar and seconds.
 fn volley_status(s: Ship, side: Side) -> #(String, Color) {
   case duel.next_volley(s) {
     Ok(ms) -> {
@@ -313,7 +306,7 @@ fn evade(s: Ship) -> String {
   }
 }
 
-/// Power in use, power free to add, and levels lost to damage.
+/// ■ used, □ free, × damaged.
 fn pips(s: Ship, sys: ship.System) -> String {
   case sys.kind {
     ship.Helm ->
@@ -330,7 +323,7 @@ fn pips(s: Ship, sys: ship.System) -> String {
   }
 }
 
-/// Numbers of the player's weapons aimed at an enemy room.
+/// Our weapon numbers aimed at this room.
 fn targets(
   buf: Buffer,
   b: Box,
@@ -350,7 +343,7 @@ fn targets(
   }
 }
 
-/// A crew member: their initial on a patch of their side's colour.
+/// A crew member's initial on their side's colour.
 fn crew_mark(buf: Buffer, b: Box, c: ship.Crew, side: Side, g: Game) -> Buffer {
   let patch = case side == Player && g.crew == Some(c.id), c.walk > 0 {
     True, _ -> pick
@@ -489,9 +482,6 @@ fn log_panel(buf: Buffer, l: Layout, g: Game) -> Buffer {
   })
 }
 
-// ─── Shots and impacts ───────────────────────────────────────────
-
-/// Middle cell of a room on screen.
 fn room_centre(
   l: Layout,
   d: duel.Duel,
@@ -505,8 +495,7 @@ fn room_centre(
   }
 }
 
-/// Draw `glyph` over whatever is there, keeping the colour beneath so the
-/// ships still show around it.
+/// Draw a glyph keeping the background beneath.
 fn over(buf: Buffer, x: Int, y: Int, glyph: String, colour: Color) -> Buffer {
   let beneath = buffer.get_cell(buf, Position(x, y)) |> buffer.cell_bg
   put(
@@ -518,8 +507,7 @@ fn over(buf: Buffer, x: Int, y: Int, glyph: String, colour: Color) -> Buffer {
   )
 }
 
-/// Shots in flight, from the firing ship's weapons room to the room aimed at.
-/// Lasers are short bright streaks, missiles a head with a trail of smoke.
+/// Shots in flight: laser streaks, missiles with smoke.
 fn shots(buf: Buffer, l: Layout, g: Game) -> Buffer {
   let d = g.duel
   let t = now(g)
@@ -532,7 +520,6 @@ fn shots(buf: Buffer, l: Layout, g: Game) -> Buffer {
     let #(tx, ty) = room_centre(l, d, duel.other(from), shot.room)
     let #(sx, sy) = source
     let span = int.max(shot.lands - shot.fired, 1)
-    // Where the shot was `back` thousandths of its flight ago.
     let at = fn(back) {
       let f = int.clamp({ t - shot.fired } * 1000 / span - back, 0, 1000)
       #(sx + { tx - sx } * f / 1000, sy + { ty - sy } * f / 1000)
@@ -568,7 +555,6 @@ fn shots(buf: Buffer, l: Layout, g: Game) -> Buffer {
               ship.HeavyLaser -> 9
               _ -> 6
             }
-            // A solid streak from the head back `cells` cells along the path.
             let length = int.max(int.absolute_value(tx - sx), 1)
             let #(hx, hy) = at(0)
             let #(ex, ey) = at(cells * 1000 / length)
@@ -588,9 +574,7 @@ fn shots(buf: Buffer, l: Layout, g: Game) -> Buffer {
   })
 }
 
-/// What happened where each shot landed: the damage in the room that was
-/// hit, or BLOCKED or MISS at the bow of the ship shot at, where the shot
-/// stopped or flew past.
+/// Damage on hits, BLOCKED or MISS at the bow.
 fn impacts(buf: Buffer, l: Layout, g: Game) -> Buffer {
   list.fold(g.duel.marks, buf, fn(buf, m) {
     let #(x, y) = room_centre(l, g.duel, m.side, m.room)
@@ -609,9 +593,7 @@ fn impacts(buf: Buffer, l: Layout, g: Game) -> Buffer {
   })
 }
 
-// ─── End of a duel ───────────────────────────────────────────────
-
-/// The outcome of a finished duel and what comes next, over the ships.
+/// Outcome card and what `n` does next.
 fn ending(buf: Buffer, l: Layout, g: Game) -> Buffer {
   let d = g.duel
   let hull = fn(s: Ship) {
@@ -675,10 +657,7 @@ fn bold(c: Color) -> Style {
   fg(c) |> style.add_modifier(style.bold())
 }
 
-// ─── Help card ───────────────────────────────────────────────────
-
-/// The card over the ships that explains the game, shown at the start and
-/// whenever `h` is pressed.
+/// The help card, at start and on `h`.
 fn card(buf: Buffer, l: Layout, g: Game) -> Buffer {
   case g.help {
     False -> buf
@@ -745,7 +724,7 @@ fn card(buf: Buffer, l: Layout, g: Game) -> Buffer {
   }
 }
 
-/// What to do next, for whatever is selected.
+/// What to do next.
 fn prompt(buf: Buffer, l: Layout, g: Game) -> Buffer {
   let d = g.duel
   let s = d.player
@@ -797,7 +776,7 @@ fn prompt(buf: Buffer, l: Layout, g: Game) -> Buffer {
   put(buf, 1, l.prompt, line, fg(colour))
 }
 
-/// The keys that pick a weapon, such as "1–3".
+/// Weapon keys, such as "1–3".
 fn weapon_keys(s: Ship) -> String {
   "1–" <> int.to_string(list.length(s.weapons))
 }

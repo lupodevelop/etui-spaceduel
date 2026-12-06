@@ -1,6 +1,4 @@
-//// Pixel art in the terminal. Each cell shows two pixels, one above the
-//// other, as `▀` with the top pixel in the foreground and the bottom one in
-//// the background. A picture is a function from pixel to colour.
+//// Pixel art with half blocks: `▀` shows two pixels per cell.
 
 import etui/buffer.{type Buffer}
 import etui/geometry.{type Position, Position}
@@ -15,8 +13,7 @@ import spaceduel/ship.{type Ship}
 pub type Picture =
   fn(Int, Int) -> Option(Color)
 
-/// Paint `w` × `h` cells at `x`, `y`. Cells with no pixel at all are left as
-/// they are.
+/// Paint a picture; empty cells stay untouched.
 pub fn paint(
   buf: Buffer,
   x: Int,
@@ -47,15 +44,12 @@ fn cell(
   buffer.set_string(buf, at, glyph, st)
 }
 
-// ─── The ships ───────────────────────────────────────────────────
-
 const last_u = 46
 
 const wall = Rgb(34, 36, 46)
 
-/// One ship, in cells of the ship drawing: `u` from 0 to 46 left to right,
-/// `v` from 0 to 23 in pixels top to bottom. The player's ship faces right,
-/// the enemy's is the same hull mirrored.
+/// A ship as pixels: `u` is the column, `v` the pixel row. The enemy is
+/// mirrored.
 pub fn ship(side: Side, s: Ship, time: Int, marks: List(Mark)) -> Picture {
   let #(gx, gy) = layout.grid_offset(side)
   let blasts =
@@ -115,7 +109,7 @@ fn colours(side: Side) -> Palette {
   }
 }
 
-/// A pixel of the room grid. `gu`, `gv` count from the grid's top left.
+/// A pixel of the room grid, from its top left.
 fn floor(
   s: Ship,
   gu: Int,
@@ -136,7 +130,6 @@ fn floor(
       let base = room_pixel(s, room, u, v, time)
       case list.key_find(blasts, room.id) {
         Ok(age) -> {
-          // Distance from the room's centre, in pixels of the grid.
           let du = gu - { col * layout.room_width + layout.room_width / 2 }
           let dv = gv - { row * 2 * layout.room_height + layout.room_height }
           blast(du * du + dv * dv, age, base)
@@ -147,8 +140,7 @@ fn floor(
   }
 }
 
-/// An explosion growing out of a room's centre: a hot ring that cools from
-/// white to red as it spreads, with smoke left behind it.
+/// A growing ring that cools from white to red, leaving smoke.
 fn blast(distance2: Int, age: Int, base: Color) -> Color {
   let r = 1 + age / 70
   let inner = int.max(r - 2, 0)
@@ -202,7 +194,7 @@ pub fn room_floor(tile: Bool) -> Color {
   }
 }
 
-/// Hull, engine flames and the shield bubble, in the hull's own facing.
+/// Hull, engine flames and shield glow.
 fn outside(
   u: Int,
   v: Int,
@@ -265,8 +257,7 @@ fn hull_pixel(u: Int, v: Int, p: Palette) -> Color {
   }
 }
 
-/// A glow hugging the hull, one pixel deep per shield layer, brighter just
-/// after it stopped a shot.
+/// Shield glow, one pixel per layer; flashes when it blocks.
 fn bubble(u: Int, v: Int, s: Ship, flash: Bool) -> Option(Color) {
   let near = fn(r) {
     use found, du <- int.range(-r, r + 1, False)

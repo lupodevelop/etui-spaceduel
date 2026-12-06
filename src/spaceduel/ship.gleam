@@ -1,5 +1,4 @@
-//// A ship: its systems, rooms, crew and weapons, and the rules that follow
-//// from them alone. Time and combat live in `spaceduel/duel`.
+//// A ship and the rules that need no clock.
 
 import gleam/int
 import gleam/list
@@ -13,15 +12,12 @@ pub type SystemKind {
   Helm
 }
 
-/// `level` is the most power the system takes, `damage` takes levels away.
-/// Power stays assigned while damaged, so a repaired level works again at
-/// once. The helm draws no reactor power: it works while it is not broken.
+/// Damage takes levels away; power stays assigned. The helm needs no power.
 pub type System {
   System(kind: SystemKind, level: Int, power: Int, damage: Int)
 }
 
-/// A room on the ship's grid. `work` is the crew effort, in ms, already spent
-/// on the room's current problem: fire first, then a breach, then damage.
+/// `work` is crew effort, in ms, on the room's current problem.
 pub type Room {
   Room(
     id: Int,
@@ -34,7 +30,7 @@ pub type Room {
   )
 }
 
-/// `walk` is how long, in ms, the crew member still needs to reach `room`.
+/// `walk` is the ms left to reach `room`.
 pub type Crew {
   Crew(id: Int, name: String, room: Int, health: Int, walk: Int)
 }
@@ -107,7 +103,7 @@ pub fn player() -> Ship {
   )
 }
 
-/// The enemy of the `round`th duel: each win brings a sturdier one.
+/// The enemy of round `round`: more hull each round.
 pub fn enemy_for(round: Int) -> Ship {
   let s = enemy()
   let hull = s.max_hull + 4 * int.max(round - 1, 0)
@@ -156,9 +152,7 @@ fn room(id: Int, system: Option(SystemKind), col: Int, row: Int) -> Room {
   Room(id:, system:, col:, row:, fire: False, breach: False, work: 0)
 }
 
-// ─── Weapons ─────────────────────────────────────────────────────
-
-/// Weapon power needed to run it.
+/// Power a weapon needs.
 pub fn cost(kind: WeaponKind) -> Int {
   case kind {
     PulseLaser -> 2
@@ -167,7 +161,7 @@ pub fn cost(kind: WeaponKind) -> Int {
   }
 }
 
-/// Time to charge, in ms.
+/// Charge time, in ms.
 pub fn charge_time(kind: WeaponKind) -> Int {
   case kind {
     PulseLaser -> 9000
@@ -191,7 +185,7 @@ pub fn shot_damage(kind: WeaponKind) -> Int {
   }
 }
 
-/// Missiles pass through shields and use ammunition.
+/// Missiles ignore shields and use ammo.
 pub fn is_missile(kind: WeaponKind) -> Bool {
   kind == LanceMissile
 }
@@ -204,8 +198,7 @@ pub fn weapon_name(kind: WeaponKind) -> String {
   }
 }
 
-/// Which weapons run, in order: each takes its cost from the usable weapons
-/// power until there is not enough left.
+/// Which weapons get power, in order.
 pub fn powered_weapons(s: Ship) -> List(Bool) {
   let #(_, on) =
     list.map_fold(s.weapons, usable(s, Weapons), fn(left, w) {
@@ -217,8 +210,6 @@ pub fn powered_weapons(s: Ship) -> List(Bool) {
   on
 }
 
-// ─── Systems and power ───────────────────────────────────────────
-
 pub fn system(s: Ship, kind: SystemKind) -> Result(System, Nil) {
   list.find(s.systems, fn(sys) { sys.kind == kind })
 }
@@ -227,7 +218,7 @@ pub fn room_of(s: Ship, kind: SystemKind) -> Result(Room, Nil) {
   list.find(s.rooms, fn(r) { r.system == Some(kind) })
 }
 
-/// Power the system can use now. The helm counts as one level while it works.
+/// Power the system can use now.
 pub fn usable(s: Ship, kind: SystemKind) -> Int {
   case system(s, kind) {
     Ok(System(kind: Helm, level:, damage:, ..)) -> int.max(level - damage, 0)
@@ -285,9 +276,7 @@ pub fn max_layers(s: Ship) -> Int {
   usable(s, Shields) / 2
 }
 
-// ─── Crew ────────────────────────────────────────────────────────
-
-/// Crew standing in a room, not on their way to it.
+/// Crew in a room, not walking.
 pub fn crew_in(s: Ship, room_id: Int) -> List(Crew) {
   list.filter(s.crew, fn(c) { c.room == room_id && c.walk == 0 })
 }
@@ -299,7 +288,7 @@ pub fn manned(s: Ship, kind: SystemKind) -> Bool {
   }
 }
 
-/// Chance, in percent, that an incoming shot misses.
+/// Chance in percent that a shot misses.
 pub fn evasion(s: Ship) -> Int {
   case manned(s, Helm) && usable(s, Helm) > 0 {
     False -> 0

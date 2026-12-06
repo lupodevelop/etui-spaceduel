@@ -1,4 +1,4 @@
-//// A duel between two ships in the terminal, built on etui.
+//// A starship duel in the terminal, built on etui.
 
 import etui/app
 import etui/backend/erlang
@@ -25,8 +25,7 @@ pub fn main() -> Nil {
       ui.view,
       fn(event, g) { game.update(g, event, monotonic(Millisecond)) },
       fn(g) { g.quit },
-      // 20 steps a second while the fight runs; a paused or finished duel
-      // only needs to wake for input.
+      // 20 frames a second while fighting, otherwise wait for input.
       fn(g: game.Game) {
         case g.paused || g.duel.winner != None {
           True -> 60_000

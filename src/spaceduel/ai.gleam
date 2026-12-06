@@ -1,5 +1,4 @@
-//// The enemy captain. `orders` looks at both ships and returns the enemy
-//// with its power, targets and crew set; the duel calls it once a second.
+//// The enemy captain: power, targets and crew, once a second.
 
 import gleam/list
 import gleam/option.{Some}
@@ -12,7 +11,7 @@ pub fn orders(me: Ship, foe: Ship) -> Ship {
   me |> power |> aim(foe) |> crew
 }
 
-/// Put every free point of power to use, air first when it runs low.
+/// Use all free power, air first when it runs low.
 fn power(me: Ship) -> Ship {
   let order = case me.oxygen < 40 {
     True -> [Oxygen, Shields, Weapons, Engines]
@@ -29,7 +28,7 @@ fn fill(me: Ship, kind: SystemKind) -> Ship {
   }
 }
 
-/// Shields while the foe has any, then its weapons, then its helm.
+/// Aim at shields, then weapons, then the helm.
 fn aim(me: Ship, foe: Ship) -> Ship {
   let pick =
     [Shields, Weapons, Helm]
@@ -48,8 +47,7 @@ fn aim(me: Ship, foe: Ship) -> Ship {
   }
 }
 
-/// Rooms that need hands, most urgent first: fire, breaches, damaged systems,
-/// then the stations worth manning.
+/// Rooms needing crew: fires, breaches, damage, then stations.
 fn tasks(me: Ship) -> List(Room) {
   let damaged = fn(r: Room) {
     case r.system {
@@ -72,8 +70,7 @@ fn tasks(me: Ship) -> List(Room) {
   |> list.unique
 }
 
-/// One crew member per task, in order. Someone already in the room keeps the
-/// task; otherwise the first free crew member walks there.
+/// One crew member per task; whoever is already there stays.
 fn crew(me: Ship) -> Ship {
   let #(_, moves) =
     list.fold(tasks(me), #(me.crew, []), fn(acc, room) {

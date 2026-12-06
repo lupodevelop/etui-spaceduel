@@ -1,6 +1,4 @@
-//// Where everything sits on the screen, and what lies under a click. The
-//// drawing in `spaceduel/ui` and the mouse handling in `spaceduel/game` both
-//// read positions from here, so they always agree.
+//// Screen positions, shared by drawing and mouse handling.
 
 import gleam/list
 import gleam/result
@@ -15,14 +13,13 @@ pub const room_width = 10
 
 pub const room_height = 4
 
-/// The ship drawing, in cells. Each cell holds two pixels, one above the other.
+/// Ship drawing size in cells; each cell is two pixels tall.
 pub const ship_width = 47
 
 pub const ship_height = 12
 
 pub const power_systems = [ship.Shields, ship.Weapons, ship.Engines, ship.Oxygen]
 
-/// A rectangle in screen cells.
 pub type Box {
   Box(x: Int, y: Int, w: Int, h: Int)
 }
@@ -72,16 +69,13 @@ pub fn panel(l: Layout, side: Side) -> Box {
   }
 }
 
-/// Top left cell of a ship drawing, centred in its panel under two stat
-/// lines.
+/// Top left cell of a ship drawing.
 pub fn ship_origin(l: Layout, side: Side) -> #(Int, Int) {
   let p = panel(l, side)
   #(p.x + { p.w - ship_width } / 2, p.y + 3)
 }
 
-/// Where the room grid starts inside the drawing. The player's ship faces
-/// right and the enemy's left, so the grid sits one cell further right on
-/// the enemy, mirroring the hull around it.
+/// Room grid offset in the drawing; the enemy hull is mirrored.
 pub fn grid_offset(side: Side) -> #(Int, Int) {
   case side {
     Player -> #(8, 2)
@@ -89,7 +83,6 @@ pub fn grid_offset(side: Side) -> #(Int, Int) {
   }
 }
 
-/// The room boxes of one ship.
 pub fn rooms(l: Layout, side: Side, s: Ship) -> List(#(Int, Box)) {
   let #(ox, oy) = ship_origin(l, side)
   let #(gx, gy) = grid_offset(side)
@@ -108,7 +101,7 @@ pub fn rooms(l: Layout, side: Side, s: Ship) -> List(#(Int, Box)) {
   })
 }
 
-/// One cell per crew member on the third line of their room.
+/// One cell per crew member, inside their room.
 pub fn crew_marks(l: Layout, side: Side, s: Ship) -> List(#(Int, Box)) {
   let boxes = rooms(l, side, s)
   list.flat_map(boxes, fn(pair) {
@@ -131,7 +124,7 @@ pub fn weapon_rows(l: Layout, s: Ship) -> List(#(Int, Box)) {
   })
 }
 
-/// Crew list under the weapons, one line each.
+/// Crew list under the weapons.
 pub fn crew_rows(l: Layout, s: Ship) -> List(#(Int, Box)) {
   let top = l.arms.y + 2 + list.length(s.weapons)
   list.index_map(s.crew, fn(c, i) {
@@ -143,7 +136,7 @@ pub fn inside(b: Box, x: Int, y: Int) -> Bool {
   x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h
 }
 
-/// What a click at `x`, `y` lands on. Crew come before the room they stand in.
+/// What a click hits. Crew win over the room they stand in.
 pub fn pick(l: Layout, d: Duel, x: Int, y: Int) -> Spot {
   let find = fn(boxes: List(#(a, Box)), wrap: fn(a) -> Spot) {
     case list.find(boxes, fn(pair) { inside(pair.1, x, y) }) {
@@ -163,7 +156,7 @@ pub fn pick(l: Layout, d: Duel, x: Int, y: Int) -> Spot {
   |> result.unwrap(Nowhere)
 }
 
-/// The middle cell of a box, where a test would click.
+/// Middle cell of a box.
 pub fn centre(b: Box) -> #(Int, Int) {
   #(b.x + b.w / 2, b.y + b.h / 2)
 }

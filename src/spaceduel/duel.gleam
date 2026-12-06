@@ -1,6 +1,4 @@
-//// Two ships and the time between them. `advance` moves the duel forward in
-//// fixed 100 ms steps, so the outcome depends only on the seed and on the
-//// orders given, not on how often the screen is drawn.
+//// Combat over time, in fixed 100 ms steps: same seed and orders, same duel.
 
 import gleam/int
 import gleam/list
@@ -20,18 +18,17 @@ pub type Outcome {
   Blocked
 }
 
-/// Where a shot landed, for the screen to animate. `side` is the ship shot
-/// at, `damage` what a hit took off its hull.
+/// Where a shot landed. `side` is the ship that was shot at.
 pub type Mark {
   Mark(side: Side, room: Int, outcome: Outcome, damage: Int, at: Int)
 }
 
-/// A shot on its way. It is resolved, hit, miss or blocked, when it lands.
+/// A shot in flight, resolved when it lands.
 pub type Shot {
   Shot(from: Side, kind: WeaponKind, room: Int, fired: Int, lands: Int)
 }
 
-/// Whose news a log line is: good for the player, bad, or neither.
+/// Whether a log line is good or bad news for the player.
 pub type Tone {
   Good
   Bad
@@ -67,10 +64,9 @@ const breach_patch_ms = 4000
 
 const repair_ms = 3000
 
-/// How long the screen shows where a shot landed.
-pub const mark_ms = 900
+const mark_ms = 900
 
-/// Time in flight, and the gap between the shots of one volley.
+/// Flight time of a shot, in ms.
 pub fn flight(kind: WeaponKind) -> Int {
   case kind {
     ship.PulseLaser -> 600
@@ -98,7 +94,7 @@ pub fn new(seed: Int) -> Duel {
   )
 }
 
-/// A duel against the enemy of the `round`th duel.
+/// A duel against the enemy of round `round`.
 pub fn new_round(seed: Int, round: Int) -> Duel {
   Duel(..new(seed), enemy: ship.enemy_for(round))
 }
@@ -124,7 +120,7 @@ pub fn other(side: Side) -> Side {
   }
 }
 
-/// Aim the player's weapon at `index` at a room of the enemy ship.
+/// Aim a player weapon at an enemy room.
 pub fn target(d: Duel, index: Int, room_id: Int) -> Duel {
   aim(d, Player, index, Some(room_id))
 }
@@ -172,9 +168,7 @@ fn tick(d: Duel) -> Duel {
   Duel(..d, marks: list.filter(d.marks, fn(m) { d.time - m.at < mark_ms }))
 }
 
-// ─── Randomness ──────────────────────────────────────────────────
-
-/// A roll from 0 to 99 and the next seed.
+/// A roll from 0 to 99, and the next seed.
 fn roll(seed: Int) -> #(Int, Int) {
   let next = { seed * 1_103_515_245 + 12_345 } % 2_147_483_648
   #(next / 65_536 % 100, next)
@@ -189,10 +183,7 @@ fn say(d: Duel, text: String, tone: Tone) -> Duel {
   Duel(..d, log: list.take([Line(text:, tone:), ..d.log], log_lines))
 }
 
-// ─── Weapons ─────────────────────────────────────────────────────
-
-/// Weapons in the next volley: powered, aimed, and with ammunition if they
-/// need it.
+/// Weapons in the next volley: powered, aimed, with ammo.
 pub fn in_volley(s: Ship) -> List(Bool) {
   list.zip(s.weapons, ship.powered_weapons(s))
   |> list.map(fn(pair) {
@@ -203,8 +194,7 @@ pub fn in_volley(s: Ship) -> List(Bool) {
   })
 }
 
-/// Time until a ship's next volley, in ms, or `Error(Nil)` when no weapon is
-/// aimed and running.
+/// Ms until the next volley; `Error(Nil)` if nothing is aimed.
 pub fn next_volley(s: Ship) -> Result(Int, Nil) {
   list.zip(s.weapons, in_volley(s))
   |> list.filter_map(fn(pair) {
@@ -216,9 +206,7 @@ pub fn next_volley(s: Ship) -> Result(Int, Nil) {
   |> list.max(int.compare)
 }
 
-/// Charge the powered weapons, faster with someone in the weapons room. The
-/// aimed ones hold their charge until all of them are full, then fire
-/// together, so their shots arrive close enough to overwhelm the shields.
+/// Charge weapons; aimed ones fire together once all are full.
 fn attack(d: Duel, side: Side) -> Duel {
   let s = get(d, side)
   let bonus = case ship.manned(s, ship.Weapons) {
@@ -284,7 +272,7 @@ fn fire(d: Duel, side: Side, s: Ship, volley: List(Bool)) -> Duel {
   Duel(..d, shots: list.append(d.shots, shots))
 }
 
-/// Resolve the shots that arrive in this step.
+/// Resolve shots arriving this step.
 fn land(d: Duel) -> Duel {
   let #(due, flying) = list.partition(d.shots, fn(s) { s.lands <= d.time })
   list.fold(due, Duel(..d, shots: flying), fn(d, s) {
@@ -412,8 +400,6 @@ fn update_rooms(s: Ship, f: fn(ship.Room) -> ship.Room) -> Ship {
   Ship(..s, rooms: list.map(s.rooms, f))
 }
 
-// ─── Upkeep: shields, crew, fire, air ────────────────────────────
-
 fn upkeep(d: Duel, side: Side) -> Duel {
   let s = get(d, side)
   let s =
@@ -454,8 +440,7 @@ fn walk(s: Ship) -> Ship {
   )
 }
 
-/// Crew in a room work on its worst problem: fire, then a breach, then damage
-/// to its system. More crew work faster.
+/// Crew fix fire, then breach, then damage. More crew, faster.
 fn crew_work(s: Ship) -> Ship {
   list.fold(s.rooms, s, fn(s, r) {
     let hands = list.length(ship.crew_in(s, r.id))
@@ -492,8 +477,7 @@ fn crew_work(s: Ship) -> Ship {
   })
 }
 
-/// Fire burns the crew in its room every step and its system every 4 s, and
-/// dies down when the air runs out.
+/// Fire hurts crew and its system, and dies without air.
 fn burn(s: Ship, time: Int) -> Ship {
   let burning = list.filter(s.rooms, fn(r) { r.fire })
   let s =
@@ -518,9 +502,8 @@ fn burn(s: Ship, time: Int) -> Ship {
   }
 }
 
-/// Every half second the oxygen system adds air, breaches and fires take it,
-/// and crew lose health while it is thin. With no working oxygen system the
-/// air also thins by itself, one point every 2 s.
+/// Air rises with the oxygen system, falls with breaches and fires;
+/// thin air hurts crew.
 fn breathe(s: Ship, time: Int) -> Ship {
   case time % 500 == 0 {
     False -> s
