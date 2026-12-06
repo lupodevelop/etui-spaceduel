@@ -12,12 +12,14 @@ mouse is optional: every order also works from the keyboard.
 
 ## Playing
 
-Bring the enemy hull to zero before it does the same to yours. The fight
-runs in real time; pause whenever you like and give orders while paused.
+Bring the enemy hull to zero before it does the same to yours. The game
+opens paused on a card that explains it; the fight then runs in real time,
+and you can pause whenever you like and give orders while paused.
 
 | Key | Order |
 | --- | --- |
-| space | pause or resume |
+| space | pause or resume, close the help card |
+| `h` | open the help card |
 | `1` `2` | pick a weapon, then an enemy room number to aim it (`0` stops it) |
 | tab | pick a crew member, then one of your room numbers to send them |
 | `a` `s` `d` `f` | more power to shields, weapons, engines, oxygen |
