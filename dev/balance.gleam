@@ -1,66 +1,69 @@
-//// Plays many duels with simple player plans and prints how often and how
-//// easily the player wins with each. The passive plans never touch power or
-//// crew; the attentive one runs its ship like the enemy captain does and
-//// switches the laser to the enemy weapons once their shields are down.
-//// `gleam run -m balance`
+//// Plays 200 duels with each of three player plans and prints how often and
+//// how fast the player wins. `gleam run -m balance`
+////
+//// - passive: every weapon on the enemy shields, never evades
+//// - sensible: missile on their shields, lasers on their weapons
+//// - attentive: sensible, and evades just before each enemy volley
 
 import gleam/int
 import gleam/io
 import gleam/list
 import gleam/option.{None, Some}
-import spaceduel/ai
-import spaceduel/duel.{type Duel, Duel, Player}
+import spaceduel/duel.{type Duel, Player}
 import spaceduel/ship
 
-fn play(seed: Int, laser: ship.SystemKind, missile: ship.SystemKind) -> Duel {
-  let d = duel.new(seed)
-  let assert Ok(a) = ship.room_of(d.enemy, laser)
-  let assert Ok(b) = ship.room_of(d.enemy, missile)
-  let d = duel.target(d, 0, a.id) |> duel.target(1, b.id)
-  duel.advance(d, 300_000)
+type Plan {
+  Passive
+  Sensible
+  Attentive
 }
 
-fn attentive(seed: Int) -> Duel {
-  think(duel.new(seed))
+fn aim(d: Duel, plan: Plan) -> Duel {
+  let assert Ok(shields) = ship.room_of(d.enemy, ship.Shields)
+  let assert Ok(weapons) = ship.room_of(d.enemy, ship.Weapons)
+  let lasers = case plan {
+    Passive -> shields.id
+    _ -> weapons.id
+  }
+  list.index_fold(d.player.weapons, d, fn(d, w, i) {
+    case ship.is_missile(w.kind) {
+      True -> duel.target(d, i, Some(shields.id))
+      False -> duel.target(d, i, Some(lasers))
+    }
+  })
 }
 
-fn think(d: Duel) -> Duel {
+fn play(seed: Int, plan: Plan) -> Duel {
+  watch(aim(duel.new(seed), plan), plan)
+}
+
+fn watch(d: Duel, plan: Plan) -> Duel {
   case d.winner, d.time >= 300_000 {
     None, False -> {
-      let player = ai.orders(d.player, d.enemy)
-      let assert Ok(shields) = ship.room_of(d.enemy, ship.Shields)
-      let assert Ok(weapons) = ship.room_of(d.enemy, ship.Weapons)
-      let laser = case d.enemy.layers == 0 {
-        True -> weapons.id
-        False -> shields.id
+      let soon = case duel.next_volley(d.enemy) {
+        Ok(ms) -> ms <= 200
+        Error(Nil) -> False
       }
-      Duel(..d, player:)
-      |> duel.target(0, laser)
-      |> duel.target(1, shields.id)
-      |> duel.advance(1000)
-      |> think
+      let d = case plan == Attentive && soon {
+        True -> duel.evade(d, Player)
+        False -> d
+      }
+      watch(duel.advance(d, 100), plan)
     }
     _, _ -> d
   }
 }
 
 pub fn main() -> Nil {
-  summary("attentive", list.map(seeds(), attentive))
-  report("both on shields", ship.Shields, ship.Shields)
-  report("laser on shields, missile on weapons", ship.Shields, ship.Weapons)
-  report("laser on weapons, missile on shields", ship.Weapons, ship.Shields)
+  report("passive", Passive)
+  report("sensible", Sensible)
+  report("attentive", Attentive)
 }
 
-fn seeds() -> List(Int) {
-  list.repeat(Nil, 200) |> list.index_map(fn(_, i) { i + 1 })
-}
-
-fn report(name: String, laser: ship.SystemKind, missile: ship.SystemKind) {
-  summary(name, list.map(seeds(), play(_, laser, missile)))
-}
-
-fn summary(name: String, games: List(Duel)) -> Nil {
-  io.println(name)
+fn report(name: String, plan: Plan) -> Nil {
+  let games =
+    list.repeat(Nil, 200)
+    |> list.index_map(fn(_, i) { play(i + 1, plan) })
   let won = list.filter(games, fn(d) { d.winner == Some(Player) })
   let average = fn(ds: List(Duel), f: fn(Duel) -> Int) {
     case ds {
@@ -68,23 +71,19 @@ fn summary(name: String, games: List(Duel)) -> Nil {
       _ -> list.fold(ds, 0, fn(n, d) { n + f(d) }) / list.length(ds)
     }
   }
-  io.println("  player wins " <> int.to_string(list.length(won)) <> " of 200")
+  let long = list.filter(games, fn(d) { d.time > 120_000 })
   io.println(
-    "  hull left when winning "
+    name
+    <> ": wins "
+    <> int.to_string(list.length(won))
+    <> "/200, hull left "
     <> int.to_string(average(won, fn(d) { d.player.hull }))
     <> "/"
-    <> int.to_string(ship.player().max_hull),
-  )
-  let long = list.filter(games, fn(d) { d.time > 120_000 })
-  let stuck = list.filter(games, fn(d) { d.winner == None })
-  io.println(
-    "  over 2 min "
+    <> int.to_string(ship.player().max_hull)
+    <> ", "
+    <> int.to_string(average(games, fn(d) { d.time / 1000 }))
+    <> " s per duel, "
     <> int.to_string(list.length(long))
-    <> ", never ended "
-    <> int.to_string(list.length(stuck)),
-  )
-  io.println(
-    "  seconds per duel "
-    <> int.to_string(average(games, fn(d) { d.time / 1000 })),
+    <> " over 2 min",
   )
 }

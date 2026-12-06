@@ -8,9 +8,10 @@ import etui/widgets/block
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import spaceduel/art
-import spaceduel/duel.{type Side, Enemy, Player}
+import spaceduel/duel.{type Duel, type Side, Enemy, Player}
 import spaceduel/game.{type Game}
 import spaceduel/layout.{type Box, type Layout}
 import spaceduel/ship.{type Ship}
@@ -31,8 +32,6 @@ const bad = Rgb(235, 72, 72)
 
 const shield = Rgb(96, 168, 255)
 
-const air = Rgb(140, 170, 255)
-
 const pick = Rgb(255, 214, 90)
 
 pub fn view(g: Game, screen: Rect) -> Buffer {
@@ -47,11 +46,8 @@ pub fn view(g: Game, screen: Rect) -> Buffer {
       |> ship_panel(l, g, Enemy)
       |> shots(l, g)
       |> impacts(l, g)
-      |> power_panel(l, g)
       |> arms_panel(l, g)
-      |> log_panel(l, g)
       |> prompt(l, g)
-      |> help(l)
       |> card(l, g)
   }
 }
@@ -68,12 +64,12 @@ fn fg(c: Color) -> Style {
   style.default_style() |> style.with_fg(c)
 }
 
-fn put(buf: Buffer, x: Int, y: Int, s: String, st: Style) -> Buffer {
-  buffer.set_string(buf, Position(x, y), s, st)
+fn bold(c: Color) -> Style {
+  fg(c) |> style.add_modifier(style.bold())
 }
 
-fn rect(b: Box) -> Rect {
-  geometry.rect_new(b.x, b.y, b.w, b.h)
+fn put(buf: Buffer, x: Int, y: Int, s: String, st: Style) -> Buffer {
+  buffer.set_string(buf, Position(x, y), s, st)
 }
 
 fn frame(buf: Buffer, b: Box, name: String, colour: Color) -> Buffer {
@@ -81,7 +77,7 @@ fn frame(buf: Buffer, b: Box, name: String, colour: Color) -> Buffer {
   |> block.with_border(block.Rounded)
   |> block.with_colors(colour, style.Default)
   |> block.with_title(name, block.Top)
-  |> block.render(buf, rect(b), _)
+  |> block.render(buf, geometry.rect_new(b.x, b.y, b.w, b.h), _)
 }
 
 fn bar(value: Int, max: Int, width: Int) -> String {
@@ -92,31 +88,11 @@ fn bar(value: Int, max: Int, width: Int) -> String {
   string.repeat("█", filled) <> string.repeat("░", width - filled)
 }
 
-fn short(kind: ship.SystemKind) -> String {
-  case kind {
-    ship.Shields -> "SHIELDS"
-    ship.Weapons -> "WEAPONS"
-    ship.Engines -> "ENGINES"
-    ship.Oxygen -> "OXYGEN"
-    ship.Helm -> "HELM"
-  }
-}
-
-fn long(kind: ship.SystemKind) -> String {
-  case kind {
-    ship.Shields -> "Shields"
-    ship.Weapons -> "Weapons"
-    ship.Engines -> "Engines"
-    ship.Oxygen -> "Oxygen"
-    ship.Helm -> "Helm"
-  }
-}
-
-fn who(side: Side) -> String {
-  case side {
-    Player -> "YOU"
-    Enemy -> "ENEMY"
-  }
+fn seconds(ms: Int) -> String {
+  int.to_string({ ms + 99 } / 1000)
+  <> "."
+  <> int.to_string({ ms + 99 } % 1000 / 100)
+  <> "s"
 }
 
 fn accent(side: Side) -> Color {
@@ -126,7 +102,14 @@ fn accent(side: Side) -> Color {
   }
 }
 
-// ─── Parts of the screen ─────────────────────────────────────────
+fn room_number(s: Ship, kind: ship.SystemKind) -> String {
+  case ship.room_of(s, kind) {
+    Ok(r) -> int.to_string(r.id + 1)
+    Error(Nil) -> "?"
+  }
+}
+
+// ─── Top of the screen ───────────────────────────────────────────
 
 fn too_small(buf: Buffer, g: Game) -> Buffer {
   let need =
@@ -134,96 +117,110 @@ fn too_small(buf: Buffer, g: Game) -> Buffer {
     <> int.to_string(layout.min_width)
     <> "×"
     <> int.to_string(layout.min_height)
+    <> " (now "
+    <> int.to_string(g.width)
+    <> "×"
+    <> int.to_string(g.height)
+    <> "). q quits."
   put(buf, 1, 1, need, fg(pick))
-  |> put(
-    1,
-    2,
-    "now "
-      <> int.to_string(g.width)
-      <> "×"
-      <> int.to_string(g.height)
-      <> ", q quits",
-    fg(grey),
-  )
 }
 
 fn title(buf: Buffer, g: Game) -> Buffer {
-  let d = g.duel
-  let seconds = int.to_string(d.time / 1000)
-  let state = case d.winner, g.paused {
-    Some(Player), _ -> #("  VICTORY", good)
-    Some(Enemy), _ -> #("  DEFEAT", bad)
-    None, True -> #("  PAUSED", pick)
+  let state = case g.duel.winner, g.paused {
+    Some(Player), _ -> #("VICTORY", good)
+    Some(Enemy), _ -> #("DEFEAT", bad)
+    None, True -> #("PAUSED", pick)
     None, False -> #("", text)
   }
-  put(buf, 1, 0, "SPACEDUEL", fg(ours) |> style.add_modifier(style.bold()))
-  |> put(12, 0, "t+" <> seconds <> "s", fg(grey))
-  |> put(22, 0, state.0, fg(state.1) |> style.add_modifier(style.bold()))
+  put(buf, 1, 0, "SPACEDUEL", bold(ours))
+  |> put(12, 0, state.0, bold(state.1))
 }
 
+// ─── Ships ───────────────────────────────────────────────────────
+
 fn ship_panel(buf: Buffer, l: Layout, g: Game, side: Side) -> Buffer {
-  let s = duel.get(g.duel, side)
+  let d = g.duel
+  let s = duel.get(d, side)
   let p = layout.panel(l, side)
   let x = p.x + 2
+  let who = case side {
+    Player -> " YOU · "
+    Enemy -> " ENEMY · "
+  }
   let hull_colour = case s.hull * 3 < s.max_hull {
     True -> bad
     False -> good
   }
   let max = ship.max_layers(s)
   let layers = case max {
-    0 -> "down"
-    _ ->
+    0 -> #("down", bad)
+    _ -> #(
       string.repeat("◆", int.min(s.layers, max))
-      <> string.repeat("◇", int.max(max - s.layers, 0))
+        <> string.repeat("◇", int.max(max - s.layers, 0)),
+      shield,
+    )
+  }
+  let #(volley, volley_colour) = case duel.next_volley(s) {
+    Ok(ms) -> #(
+      bar(volley_wait(s) - ms, volley_wait(s), 10) <> " " <> seconds(ms),
+      accent(side),
+    )
+    Error(Nil) ->
+      case ship.intact(s, ship.Weapons) {
+        0 -> #("weapons down", bad)
+        _ -> #("no target", pick)
+      }
+  }
+  let evade = case now(g) < s.evading_until {
+    True -> #("EVADING", pick)
+    False -> #("Evade " <> int.to_string(ship.evasion(s, now(g))) <> "%", text)
   }
   let buf =
-    frame(buf, p, " " <> who(side) <> " · " <> s.name <> " ", accent(side))
-    |> put(x, p.y + 1, "Hull    ", fg(grey))
-    |> put(x + 8, p.y + 1, bar(s.hull, s.max_hull, 20), fg(hull_colour))
-    |> put(
-      x + 29,
-      p.y + 1,
-      int.to_string(s.hull) <> "/" <> int.to_string(s.max_hull),
-      fg(text),
-    )
-    |> put(x, p.y + 2, "Shields ", fg(grey))
-    |> put(x + 8, p.y + 2, layers, fg(shield))
-    |> put(x + 14, p.y + 2, evade(s), fg(text))
+    frame(buf, p, who <> s.name <> " ", accent(side))
+    |> put(x, p.y + 1, "Hull", fg(grey))
+    |> put(x + 9, p.y + 1, bar(s.hull, s.max_hull, 16), fg(hull_colour))
     |> put(
       x + 26,
-      p.y + 2,
-      "Air " <> int.to_string(s.oxygen) <> "%",
-      fg(case s.oxygen < 30 {
-        True -> bad
-        False -> text
-      }),
+      p.y + 1,
+      int.to_string(s.hull) <> "/" <> int.to_string(s.max_hull),
+      bold(text),
     )
+    |> put(x + 33, p.y + 1, "Shields", fg(grey))
+    |> put(x + 41, p.y + 1, layers.0, fg(layers.1))
+    |> put(x, p.y + 2, "Volley", fg(grey))
+    |> put(x + 9, p.y + 2, volley, fg(volley_colour))
+    |> put(x + 33, p.y + 2, evade.0, fg(evade.1))
   let #(ox, oy) = layout.ship_origin(l, side)
-  let pic = art.ship(side, s, now(g), g.duel.marks)
+  let pic = art.ship(side, s, now(g), d.marks)
   let buf = art.paint(buf, ox, oy, layout.ship_width, layout.ship_height, pic)
-  // Text drawn over the picture takes the colour of the floor beneath it.
+  // Words drawn over the picture take the colour of the floor beneath them.
   let under = fn(x, y) {
     pic(x - ox, { y - oy } * 2 + 1) |> option.unwrap(style.Default)
   }
-  let buf =
-    list.fold(layout.rooms(l, side, s), buf, fn(buf, pair) {
-      let #(id, b) = pair
-      case list.find(s.rooms, fn(r) { r.id == id }) {
-        Ok(r) -> room(buf, b, r, s, side, g, under)
-        Error(Nil) -> buf
-      }
-    })
-  list.fold(layout.crew_marks(l, side, s), buf, fn(buf, pair) {
+  list.fold(layout.rooms(l, side, s), buf, fn(buf, pair) {
     let #(id, b) = pair
-    case list.find(s.crew, fn(c) { c.id == id }) {
-      Ok(c) -> crew_mark(buf, b, c, side, g)
+    case ship.room(s, id) {
+      Ok(r) -> room(buf, b, r, s, side, g, under)
       Error(Nil) -> buf
     }
   })
 }
 
-/// The words on a room: its number and system, the system's power, what is
-/// wrong with it, and on enemy rooms the player's weapons aimed there.
+/// The longest charge among the weapons in the volley: the bar's full width.
+fn volley_wait(s: Ship) -> Int {
+  list.zip(s.weapons, duel.in_volley(s))
+  |> list.filter_map(fn(pair) {
+    case pair.1 {
+      True -> Ok(ship.charge_time({ pair.0 }.kind))
+      False -> Error(Nil)
+    }
+  })
+  |> list.max(int.compare)
+  |> result.unwrap(1)
+}
+
+/// A room's number and system on top, its working levels at the bottom, and
+/// on enemy rooms the numbers of the player's weapons aimed there.
 fn room(
   buf: Buffer,
   b: Box,
@@ -233,239 +230,47 @@ fn room(
   g: Game,
   under: fn(Int, Int) -> Color,
 ) -> Buffer {
-  let on = fn(buf, x, y, words, colour) {
-    put(buf, x, y, words, fg(colour) |> style.with_bg(under(x, y)))
+  let on = fn(buf, x, y, words, st: Style) {
+    put(buf, x, y, words, st |> style.with_bg(under(x, y)))
   }
-  let name = case r.system {
-    Some(kind) -> " " <> tag(kind)
-    None -> ""
+  let level = case ship.system_of(s, r.system) {
+    Ok(sys) -> sys.level
+    Error(Nil) -> 0
   }
-  let buf = on(buf, b.x + 1, b.y + 1, int.to_string(r.id + 1) <> name, text)
-  let buf = case r.system {
-    Some(kind) ->
-      case ship.system(s, kind) {
-        Ok(sys) -> on(buf, b.x + 1, b.y + 3, pips(s, sys), good)
-        Error(Nil) -> buf
-      }
-    None -> buf
-  }
-  let hazard = case r.fire, r.breach {
-    True, _ -> #("FIRE", Rgb(255, 240, 200))
-    False, True -> #("HOLE", air)
-    False, False -> #("", text)
-  }
-  let buf = on(buf, b.x + b.w - 4, b.y + 3, hazard.0, hazard.1)
-  case side {
-    Enemy -> targets(buf, b, r.id, g, on)
-    Player -> buf
-  }
-}
-
-fn tag(kind: ship.SystemKind) -> String {
-  case kind {
-    ship.Shields -> "SHLD"
-    ship.Weapons -> "WEAP"
-    ship.Engines -> "ENGN"
-    ship.Oxygen -> "AIR"
-    ship.Helm -> "HELM"
-  }
-}
-
-fn evade(s: Ship) -> String {
-  case ship.manned(s, ship.Helm) {
-    True -> "Evade " <> int.to_string(ship.evasion(s)) <> "%"
-    False -> "no pilot"
-  }
-}
-
-/// Power in use, power free to add, and levels lost to damage.
-fn pips(s: Ship, sys: ship.System) -> String {
-  case sys.kind {
-    ship.Helm ->
-      case ship.usable(s, ship.Helm) > 0 {
-        True -> "online"
-        False -> "broken"
-      }
-    _ -> {
-      let used = ship.usable(s, sys.kind)
-      string.repeat("■", used)
-      <> string.repeat("□", sys.level - sys.damage - used)
-      <> string.repeat("×", sys.damage)
-    }
-  }
-}
-
-/// Numbers of the player's weapons aimed at an enemy room.
-fn targets(
-  buf: Buffer,
-  b: Box,
-  room_id: Int,
-  g: Game,
-  on: fn(Buffer, Int, Int, String, Color) -> Buffer,
-) -> Buffer {
-  let numbers =
-    g.duel.player.weapons
-    |> list.index_map(fn(w, i) { #(w, i) })
-    |> list.filter(fn(pair) { { pair.0 }.target == Some(room_id) })
-    |> list.map(fn(pair) { int.to_string(pair.1 + 1) })
-    |> string.join("")
-  case numbers {
-    "" -> buf
-    _ -> on(buf, b.x + b.w - 3, b.y + 1, "◎" <> numbers, pick)
-  }
-}
-
-/// A crew member: their initial on a patch of their side's colour.
-fn crew_mark(buf: Buffer, b: Box, c: ship.Crew, side: Side, g: Game) -> Buffer {
-  let patch = case side == Player && g.crew == Some(c.id), c.walk > 0 {
-    True, _ -> pick
-    False, True -> grey
-    False, False ->
-      case c.health < 40 {
-        True -> bad
-        False -> accent(side)
-      }
-  }
-  let st =
-    style.default_style()
-    |> style.with_fg(Rgb(16, 18, 26))
-    |> style.with_bg(patch)
-    |> style.add_modifier(style.bold())
-  put(buf, b.x, b.y, string.slice(c.name, 0, 1), st)
-}
-
-fn power_panel(buf: Buffer, l: Layout, g: Game) -> Buffer {
-  let s = g.duel.player
-  let used = list.fold(s.systems, 0, fn(n, x) { n + x.power })
-  let title = " Power · " <> int.to_string(s.reactor - used) <> " free "
-  let buf = frame(buf, l.power, title, grey)
-  let keys = ["+a −z", "+s −x", "+d −c", "+f −v"]
-  list.zip(layout.power_rows(l), keys)
-  |> list.fold(buf, fn(buf, pair) {
-    let #(#(kind, b), key) = pair
-    case ship.system(s, kind) {
-      Ok(sys) ->
-        put(buf, b.x, b.y, long(kind), fg(text))
-        |> put(b.x + 9, b.y, pips(s, sys), fg(good))
-        |> put(b.x + b.w - 5, b.y, key, fg(grey))
-      Error(Nil) -> buf
-    }
-  })
-}
-
-fn arms_panel(buf: Buffer, l: Layout, g: Game) -> Buffer {
-  let s = g.duel.player
-  let title = " Weapons · " <> int.to_string(s.missiles) <> " missiles "
-  let buf = frame(buf, l.arms, title, grey)
-  let powered = ship.powered_weapons(s)
+  let working = ship.intact(s, r.system)
+  let pips = string.repeat("■", working) <> string.repeat("×", level - working)
+  let label = int.to_string(r.id + 1) <> " " <> ship.system_name(r.system)
   let buf =
-    list.zip(layout.weapon_rows(l, s), list.zip(s.weapons, powered))
-    |> list.fold(buf, fn(buf, pair) {
-      let #(#(i, b), #(w, on)) = pair
-      let label = int.to_string(i + 1) <> " " <> ship.weapon_name(w.kind)
-      let st = case g.weapon == Some(i), on {
-        True, _ -> fg(pick) |> style.add_modifier(style.bold())
-        False, True -> fg(text)
-        False, False -> fg(dim)
-      }
-      let #(aim, aim_colour) = case on, w.target {
-        False, _ -> #("no power", dim)
-        True, _ if s.missiles == 0 && w.kind == ship.LanceMissile -> #(
-          "no ammo",
-          bad,
-        )
-        True, None -> #("no target", pick)
-        True, Some(id) ->
-          case list.find(g.duel.enemy.rooms, fn(r) { r.id == id }) {
-            Ok(ship.Room(system: Some(kind), ..)) -> #(
-              "→ " <> short(kind),
-              text,
-            )
-            _ -> #("→ hull", text)
-          }
-      }
-      put(buf, b.x, b.y, label, st)
-      |> put(
-        b.x + 16,
-        b.y,
-        bar(w.charge, ship.charge_time(w.kind), 6),
-        fg(case on {
-          True -> good
-          False -> dim
-        }),
-      )
-      |> put(b.x + 23, b.y, aim, fg(aim_colour))
-    })
-  let rows = layout.crew_rows(l, s)
-  let buf = case rows {
-    [#(_, first), ..] -> put(buf, first.x, first.y - 1, "Crew", fg(grey))
-    [] -> buf
-  }
-  list.fold(rows, buf, fn(buf, pair) {
-    let #(id, b) = pair
-    case list.find(s.crew, fn(c) { c.id == id }) {
-      Ok(c) -> {
-        let where = case list.find(s.rooms, fn(r) { r.id == c.room }) {
-          Ok(ship.Room(system: Some(kind), ..)) -> short(kind)
-          _ -> "—"
-        }
-        let st = case g.crew == Some(c.id) {
-          True -> fg(pick) |> style.add_modifier(style.bold())
-          False -> fg(text)
-        }
-        put(buf, b.x, b.y, c.name, st)
-        |> put(
-          b.x + 8,
-          b.y,
-          bar(c.health, 100, 8),
-          fg(case c.health < 40 {
-            True -> bad
-            False -> good
-          }),
-        )
-        |> put(b.x + 18, b.y, where, fg(grey))
-      }
-      Error(Nil) -> buf
-    }
-  })
-}
-
-fn log_panel(buf: Buffer, l: Layout, g: Game) -> Buffer {
-  let buf = frame(buf, l.log, " Log ", grey)
-  g.duel.log
-  |> list.take(l.log.h - 2)
-  |> list.index_fold(buf, fn(buf, line, i) {
-    let colour = case line.tone {
-      duel.Good -> good
-      duel.Bad -> bad
-      duel.Plain -> grey
-    }
-    let st = case i {
-      0 -> fg(colour) |> style.add_modifier(style.bold())
-      _ -> fg(colour)
-    }
-    put(
-      buf,
-      l.log.x + 1,
-      l.log.y + 1 + i,
-      string.slice(line.text, 0, l.log.w - 2),
-      st,
+    on(buf, b.x + 1, b.y + 1, label, bold(text))
+    |> on(
+      b.x + 1,
+      b.y + 6,
+      pips,
+      fg(case working < level {
+        True -> bad
+        False -> good
+      }),
     )
-  })
+  case side {
+    Player -> buf
+    Enemy -> {
+      let aimed =
+        g.duel.player.weapons
+        |> list.index_map(fn(w, i) { #(w.target, i) })
+        |> list.filter(fn(pair) { pair.0 == Some(r.id) })
+        |> list.map(fn(pair) { "◎" <> int.to_string(pair.1 + 1) })
+        |> string.join("")
+      on(buf, b.x + b.w - 1 - string.length(aimed), b.y + 6, aimed, bold(pick))
+    }
+  }
 }
 
 // ─── Shots and impacts ───────────────────────────────────────────
 
 /// Middle cell of a room on screen.
-fn room_centre(
-  l: Layout,
-  d: duel.Duel,
-  side: Side,
-  room_id: Int,
-) -> #(Int, Int) {
-  let s = duel.get(d, side)
-  case list.key_find(layout.rooms(l, side, s), room_id) {
-    Ok(b) -> #(b.x + b.w / 2, b.y + b.h / 2)
+fn room_centre(l: Layout, d: Duel, side: Side, room_id: Int) -> #(Int, Int) {
+  case list.key_find(layout.rooms(l, side, duel.get(d, side)), room_id) {
+    Ok(b) -> layout.centre(b)
     Error(Nil) -> layout.centre(layout.panel(l, side))
   }
 }
@@ -474,88 +279,77 @@ fn room_centre(
 /// ships still show around it.
 fn over(buf: Buffer, x: Int, y: Int, glyph: String, colour: Color) -> Buffer {
   let beneath = buffer.get_cell(buf, Position(x, y)) |> buffer.cell_bg
-  put(
-    buf,
-    x,
-    y,
-    glyph,
-    fg(colour) |> style.with_bg(beneath) |> style.add_modifier(style.bold()),
-  )
+  put(buf, x, y, glyph, bold(colour) |> style.with_bg(beneath))
 }
 
 /// Shots in flight, from the firing ship's weapons room to the room aimed at.
-/// Lasers are short bright streaks, missiles a head with a trail of smoke.
+/// Lasers are bright streaks, missiles a head with a trail of smoke.
 fn shots(buf: Buffer, l: Layout, g: Game) -> Buffer {
   let d = g.duel
   let t = now(g)
   list.fold(d.shots, buf, fn(buf, shot) {
     let from = shot.from
-    let source = case ship.room_of(duel.get(d, from), ship.Weapons) {
+    let #(sx, sy) = case ship.room_of(duel.get(d, from), ship.Weapons) {
       Ok(r) -> room_centre(l, d, from, r.id)
       Error(Nil) -> layout.centre(layout.panel(l, from))
     }
     let #(tx, ty) = room_centre(l, d, duel.other(from), shot.room)
-    let #(sx, sy) = source
     let span = int.max(shot.lands - shot.fired, 1)
     // Where the shot was `back` thousandths of its flight ago.
     let at = fn(back) {
       let f = int.clamp({ t - shot.fired } * 1000 / span - back, 0, 1000)
       #(sx + { tx - sx } * f / 1000, sy + { ty - sy } * f / 1000)
     }
-    case t < shot.fired {
-      True -> buf
-      False ->
-        case shot.kind {
-          ship.LanceMissile -> {
-            let head = case from {
-              Player -> "▶"
-              Enemy -> "◀"
-            }
-            let buf =
-              [
-                #(120, Rgb(90, 90, 100)),
-                #(80, Rgb(150, 150, 160)),
-                #(40, Rgb(255, 170, 60)),
-              ]
-              |> list.fold(buf, fn(buf, trail) {
-                let #(x, y) = at(trail.0)
-                over(buf, x, y, "•", trail.1)
-              })
-            let #(x, y) = at(0)
-            over(buf, x, y, head, Rgb(255, 240, 200))
-          }
-          _ -> {
-            let #(hot, cool) = case from {
-              Player -> #(Rgb(180, 255, 190), Rgb(70, 200, 110))
-              Enemy -> #(Rgb(255, 170, 160), Rgb(220, 60, 60))
-            }
-            let cells = case shot.kind {
-              ship.HeavyLaser -> 9
-              _ -> 6
-            }
-            // A solid streak from the head back `cells` cells along the path.
-            let length = int.max(int.absolute_value(tx - sx), 1)
-            let #(hx, hy) = at(0)
-            let #(ex, ey) = at(cells * 1000 / length)
-            let steps = int.max(int.absolute_value(hx - ex), 1)
-            list.repeat(Nil, steps + 1)
-            |> list.index_fold(buf, fn(buf, _, k) {
-              let x = hx + { ex - hx } * k / steps
-              let y = hy + { ey - hy } * k / steps
-              over(buf, x, y, "━", case k < 2 {
-                True -> hot
-                False -> cool
-              })
-            })
-          }
+    case t < shot.fired, shot.kind {
+      True, _ -> buf
+      False, ship.LanceMissile -> {
+        let head = case from {
+          Player -> "▶"
+          Enemy -> "◀"
         }
+        let buf =
+          [
+            #(120, Rgb(90, 90, 100)),
+            #(80, Rgb(150, 150, 160)),
+            #(40, Rgb(255, 170, 60)),
+          ]
+          |> list.fold(buf, fn(buf, trail) {
+            let #(x, y) = at(trail.0)
+            over(buf, x, y, "•", trail.1)
+          })
+        let #(x, y) = at(0)
+        over(buf, x, y, head, Rgb(255, 240, 200))
+      }
+      False, kind -> {
+        let #(hot, cool) = case from {
+          Player -> #(Rgb(180, 255, 190), Rgb(70, 200, 110))
+          Enemy -> #(Rgb(255, 170, 160), Rgb(220, 60, 60))
+        }
+        let cells = case kind {
+          ship.HeavyLaser -> 9
+          _ -> 6
+        }
+        // A solid streak from the head back `cells` cells along the path.
+        let length = int.max(int.absolute_value(tx - sx), 1)
+        let #(hx, hy) = at(0)
+        let #(ex, ey) = at(cells * 1000 / length)
+        let steps = int.max(int.absolute_value(hx - ex), 1)
+        list.repeat(Nil, steps + 1)
+        |> list.index_fold(buf, fn(buf, _, k) {
+          let x = hx + { ex - hx } * k / steps
+          let y = hy + { ey - hy } * k / steps
+          over(buf, x, y, "━", case k < 2 {
+            True -> hot
+            False -> cool
+          })
+        })
+      }
     }
   })
 }
 
 /// What happened where each shot landed: the damage in the room that was
-/// hit, or BLOCKED or MISS at the bow of the ship shot at, where the shot
-/// stopped or flew past.
+/// hit, or BLOCKED or MISS at the bow of the ship shot at.
 fn impacts(buf: Buffer, l: Layout, g: Game) -> Buffer {
   list.fold(g.duel.marks, buf, fn(buf, m) {
     let #(x, y) = room_centre(l, g.duel, m.side, m.room)
@@ -565,13 +359,130 @@ fn impacts(buf: Buffer, l: Layout, g: Game) -> Buffer {
       Enemy -> ox + 1
     }
     let #(word, colour, x) = case m.outcome {
-      duel.Hit -> #("−" <> int.to_string(m.damage), Rgb(255, 90, 70), x + 1)
+      duel.Hit -> #("−" <> int.to_string(m.damage), Rgb(255, 90, 70), x)
       duel.Blocked -> #("BLOCKED", Rgb(170, 215, 255), bow)
       duel.Miss -> #("MISS", Rgb(210, 210, 220), bow)
     }
     string.to_graphemes(word)
     |> list.index_fold(buf, fn(buf, ch, i) { over(buf, x + i, y, ch, colour) })
   })
+}
+
+// ─── Your weapons ────────────────────────────────────────────────
+
+fn arms_panel(buf: Buffer, l: Layout, g: Game) -> Buffer {
+  let s = g.duel.player
+  let buf = frame(buf, l.arms, " Your weapons ", grey)
+  let rows = layout.weapon_rows(l, s)
+  let buf =
+    list.zip(rows, list.zip(s.weapons, ship.armed(s)))
+    |> list.fold(buf, fn(buf, pair) {
+      let #(#(i, b), #(w, on)) = pair
+      let picked = g.weapon == Some(i)
+      let name = case ship.is_missile(w.kind) {
+        True -> ship.weapon_name(w.kind) <> " ×" <> int.to_string(s.missiles)
+        False -> ship.weapon_name(w.kind)
+      }
+      let marker = case picked {
+        True -> "▶ "
+        False -> "  "
+      }
+      let #(status, status_colour) = case on, w.target {
+        False, _ -> #("down: its weapons level is damaged", bad)
+        True, _ if s.missiles == 0 && w.kind == ship.LanceMissile -> #(
+          "no missiles left",
+          bad,
+        )
+        True, None -> #(
+          "no target: press " <> int.to_string(i + 1) <> ", then a room",
+          pick,
+        )
+        True, Some(id) ->
+          case ship.room(g.duel.enemy, id) {
+            Ok(r) -> #(
+              "→ " <> int.to_string(id + 1) <> " " <> ship.system_name(r.system),
+              text,
+            )
+            Error(Nil) -> #("→ ?", text)
+          }
+      }
+      put(
+        buf,
+        b.x,
+        b.y,
+        marker <> int.to_string(i + 1) <> " " <> name,
+        case picked {
+          True -> bold(pick)
+          False -> fg(text)
+        },
+      )
+      |> put(
+        b.x + 22,
+        b.y,
+        bar(w.charge, ship.charge_time(w.kind), 12),
+        fg(case on {
+          True -> good
+          False -> dim
+        }),
+      )
+      |> put(b.x + 36, b.y, status, fg(status_colour))
+    })
+  let e = layout.evade_row(l, s)
+  let t = now(g)
+  let #(state, colour) = case
+    t < s.evading_until,
+    ship.evade_ready(s, t),
+    ship.intact(s, ship.Engines)
+  {
+    True, _, _ -> #("EVADING", pick)
+    _, _, 0 -> #("engines down", bad)
+    _, True, _ -> #("ready: dodges most of the next volley", good)
+    _, False, _ -> #("again in " <> seconds(s.evade_at - t), grey)
+  }
+  put(buf, e.x, e.y, "  e Evade", fg(text))
+  |> put(e.x + 36, e.y, state, fg(colour))
+}
+
+// ─── What to do next ─────────────────────────────────────────────
+
+fn prompt(buf: Buffer, l: Layout, g: Game) -> Buffer {
+  let d = g.duel
+  let s = d.player
+  let rooms = "1–" <> int.to_string(list.length(d.enemy.rooms))
+  let idle = !list.contains(duel.in_volley(s), True)
+  let incoming = case duel.next_volley(d.enemy) {
+    Ok(ms) -> ms <= 2500
+    Error(Nil) -> False
+  }
+  let #(line, colour) = case d.winner, g.weapon {
+    Some(Player), _ -> #("Victory! Press n for a new duel, q to quit.", good)
+    Some(Enemy), _ -> #(
+      "Your ship is lost. Press n for a new duel, q to quit.",
+      bad,
+    )
+    None, Some(i) -> #(
+      "Aim weapon "
+        <> int.to_string(i + 1)
+        <> ": press an enemy room number ("
+        <> rooms
+        <> ") or click the room. 0 stops it, esc cancels.",
+      pick,
+    )
+    None, None if idle -> #(
+      "Pick a weapon with 1, 2 or 3, then press the number of the enemy room to hit.",
+      pick,
+    )
+    None, None if incoming ->
+      case ship.evade_ready(s, now(g)) {
+        True -> #("Enemy volley coming: press e to evade!", bad)
+        False -> #("Enemy volley coming.", bad)
+      }
+    None, None -> #(
+      "Your weapons fire together once all are charged.   e evade   space pause   h help",
+      text,
+    )
+  }
+  put(buf, 1, l.prompt, line, bold(colour))
 }
 
 // ─── Help card ───────────────────────────────────────────────────
@@ -583,117 +494,59 @@ fn card(buf: Buffer, l: Layout, g: Game) -> Buffer {
     False -> buf
     True -> {
       let d = g.duel
-      let number = fn(s, kind) {
-        case ship.room_of(s, kind) {
-          Ok(r) -> int.to_string(r.id + 1)
-          Error(Nil) -> "?"
-        }
-      }
       let lines = [
-        #("Destroy the enemy ship before it destroys yours.", text),
-        #("", text),
-        #("WEAPONS fire by themselves once aimed and charged.", ours),
-        #("  1 or 2   pick a weapon, then press an enemy room number", text),
-        #("  0        with a weapon picked: stop it", text),
-        #("CREW run the room they stand in and repair it.", ours),
+        #("Destroy the enemy ship before it destroys yours.", bold(text)),
+        #("", fg(text)),
+        #("Each ship has three rooms: SHIELDS, WEAPONS, ENGINES.", fg(ours)),
         #(
-          "  tab      pick a crew member, then press one of your room numbers",
-          text,
+          "A hit damages the hull and the system in the room it hits.",
+          fg(text),
+        ),
+        #("Damaged systems mend by themselves after a while.", fg(text)),
+        #("", fg(text)),
+        #(
+          "1 2 3   pick one of your weapons, then press an enemy room",
+          fg(text),
         ),
         #(
-          "  Keep someone at the helm (your room "
-            <> number(d.player, ship.Helm)
-            <> ") or you cannot dodge.",
-          text,
+          "        number to aim it there. Aimed weapons charge and fire",
+          fg(text),
         ),
-        #("POWER from the reactor runs your systems.", ours),
+        #("        together as one volley.", fg(text)),
         #(
-          "  a s d f  more to shields, weapons, engines, oxygen   z x c v  less",
-          text,
+          "e       evade: dodge most of the next volley. Then the engines",
+          fg(text),
         ),
-        #("", text),
+        #("        need time before the next evade.", fg(text)),
+        #("", fg(text)),
         #(
-          "Tip: missiles fly through shields. Hit their shields (enemy room "
-            <> number(d.enemy, ship.Shields)
-            <> ")",
-          pick,
+          "Each shield layer stops one laser shot. The missile flies through:",
+          fg(pick),
         ),
         #(
-          "first, then your laser gets through. Watch for fires and breaches.",
-          pick,
+          "aim it at their SHIELDS (room "
+            <> room_number(d.enemy, ship.Shields)
+            <> "), your lasers at their WEAPONS (room "
+            <> room_number(d.enemy, ship.Weapons)
+            <> ").",
+          fg(pick),
         ),
-        #("space start / resume    h this card    q quit", grey),
       ]
-      let w = 76
+      let lines =
+        list.append(lines, [
+          #("space start · h this card · q quit", bold(grey)),
+        ])
+      let w = 74
       let h = list.length(lines) + 2
       let x = l.player.x + { l.player.w * 2 + 1 - w } / 2
       let y = l.player.y
       let box = layout.Box(x, y, w, h)
       let buf =
-        buffer.clear(buf, rect(box))
+        buffer.clear(buf, geometry.rect_new(x, y, w, h))
         |> frame(box, " SPACEDUEL · how to play ", pick)
       list.index_fold(lines, buf, fn(buf, line, i) {
-        put(buf, x + 2, y + 1 + i, line.0, fg(line.1))
+        put(buf, x + 2, y + 1 + i, line.0, line.1)
       })
     }
   }
-}
-
-/// What to do next, for whatever is selected.
-fn prompt(buf: Buffer, l: Layout, g: Game) -> Buffer {
-  let d = g.duel
-  let rooms = "1–" <> int.to_string(list.length(d.enemy.rooms))
-  let idle = list.all(d.player.weapons, fn(w) { option.is_none(w.target) })
-  let #(line, colour) = case d.winner, g.weapon, g.crew {
-    Some(Player), _, _ -> #("Victory. Press n for a new duel, q to quit.", good)
-    Some(Enemy), _, _ -> #(
-      "Your ship is lost. Press n for a new duel, q to quit.",
-      bad,
-    )
-    None, Some(i), _ -> #(
-      "Aim the "
-        <> weapon_label(d.player, i)
-        <> ": press an enemy room number ("
-        <> rooms
-        <> ") or click it · 0 stops it · esc cancels",
-      pick,
-    )
-    None, None, Some(id) -> #(
-      "Move "
-        <> crew_name(d.player, id)
-        <> ": press one of your room numbers ("
-        <> rooms
-        <> ") or click it · tab next · esc cancels",
-      pick,
-    )
-    None, None, None if idle -> #(
-      "Your weapons have no target. Press 1 or 2 to pick one, then an enemy room number.",
-      pick,
-    )
-    None, None, None -> #(
-      "space pause · 1/2 aim a weapon · tab pick crew · power +a s d f −z x c v · q quit",
-      text,
-    )
-  }
-  put(buf, 1, l.prompt, line, fg(colour))
-}
-
-fn weapon_label(s: Ship, i: Int) -> String {
-  case list.drop(s.weapons, i) {
-    [w, ..] -> ship.weapon_name(w.kind)
-    [] -> "weapon"
-  }
-}
-
-fn crew_name(s: Ship, id: Int) -> String {
-  case list.find(s.crew, fn(c) { c.id == id }) {
-    Ok(c) -> c.name
-    Error(Nil) -> "crew"
-  }
-}
-
-fn help(buf: Buffer, l: Layout) -> Buffer {
-  let line =
-    "mouse: click a weapon, then an enemy room · click crew, then a room · power bar: left +, right −"
-  put(buf, 1, l.help, line, fg(dim))
 }

@@ -1,125 +1,70 @@
 import gleam/list
-import spaceduel/ship.{Crew, Engines, Helm, Shields, Weapons}
+import spaceduel/ship.{Engines, Shields, Weapons}
 
-fn free_power(s: ship.Ship) -> Int {
-  s.reactor - list.fold(s.systems, 0, fn(sum, sys) { sum + sys.power })
-}
-
-fn without_crew(s: ship.Ship) -> ship.Ship {
-  ship.Ship(..s, crew: [])
-}
-
-fn with_crew_in(s: ship.Ship, kind: ship.SystemKind) -> ship.Ship {
-  let assert Ok(room) = ship.room_of(s, kind)
-  let crew = Crew(id: 99, name: "Test", room: room.id, health: 100, walk: 0)
-  ship.Ship(..s, crew: [crew, ..s.crew])
-}
-
-pub fn power_is_capped_by_the_system_level_test() {
-  let s = ship.player()
-  let assert Ok(shields) = ship.system(s, Shields)
-  let full = ship.Ship(..s, reactor: 99)
-  let topped =
-    list.fold(list.repeat(Nil, 10), full, fn(s, _) {
-      ship.add_power(s, Shields)
+pub fn every_ship_has_one_room_per_system_test() {
+  list.each([ship.player(), ship.enemy()], fn(s) {
+    list.each([Shields, Weapons, Engines], fn(kind) {
+      let assert Ok(_) = ship.room_of(s, kind)
     })
-  assert ship.usable(topped, Shields) == shields.level
+    assert list.length(s.rooms) == 3
+  })
 }
 
-pub fn power_is_capped_by_the_free_reactor_test() {
+pub fn damage_takes_levels_away_test() {
   let s = ship.player()
-  let free = free_power(s)
-  let s = ship.remove_power(s, Engines)
-  assert free_power(s) == free + 1
-  let s = ship.add_power(s, Engines)
-  assert free_power(s) == free
-  let before = ship.usable(s, Shields)
-  let s = ship.add_power(ship.Ship(..s, reactor: s.reactor - free), Shields)
-  assert ship.usable(s, Shields) == before
-}
-
-pub fn damage_cuts_power_and_blocks_it_test() {
-  let s = ship.player()
-  let assert Ok(shields) = ship.system(s, Shields)
+  let before = ship.intact(s, Shields)
   let s = ship.damage_system(s, Shields, 1)
-  assert ship.usable(s, Shields) == shields.level - 1
-  let s = ship.Ship(..s, reactor: 99) |> ship.add_power(Shields)
-  assert ship.usable(s, Shields) == shields.level - 1
+  assert ship.intact(s, Shields) == before - 1
   let s = ship.damage_system(s, Shields, 99)
-  assert ship.usable(s, Shields) == 0
+  assert ship.intact(s, Shields) == 0
 }
 
-pub fn repairing_brings_the_power_back_test() {
+pub fn repair_gives_a_level_back_test() {
   let s = ship.player()
-  let before = ship.usable(s, Shields)
-  let s = ship.damage_system(s, Shields, 1) |> ship.repair_system(Shields)
-  assert ship.usable(s, Shields) == before
+  let before = ship.intact(s, Weapons)
+  let s = ship.damage_system(s, Weapons, 1) |> ship.repair_system(Weapons)
+  assert ship.intact(s, Weapons) == before
+  assert ship.repair_system(s, Weapons) == s
 }
 
-pub fn one_shield_layer_per_two_power_test() {
-  let s = ship.Ship(..ship.player(), reactor: 99)
-  let s =
-    list.fold(list.repeat(Nil, 4), s, fn(s, _) { ship.add_power(s, Shields) })
-  assert ship.max_layers(s) == ship.usable(s, Shields) / 2
-  let s = ship.remove_power(s, Shields)
-  assert ship.max_layers(s) == ship.usable(s, Shields) / 2
-}
-
-pub fn no_pilot_means_no_evasion_test() {
-  let s = ship.player() |> without_crew |> with_crew_in(Engines)
-  assert ship.evasion(s) == 0
-}
-
-pub fn evasion_comes_from_engines_and_crew_test() {
-  let piloted = ship.player() |> without_crew |> with_crew_in(Helm)
-  let base = ship.usable(piloted, Engines) * 5
-  assert ship.evasion(piloted) == base
-  assert ship.evasion(with_crew_in(piloted, Engines)) == base + 5
-}
-
-pub fn a_broken_helm_means_no_evasion_test() {
-  let s =
-    ship.player()
-    |> without_crew
-    |> with_crew_in(Helm)
-    |> ship.damage_system(Helm, 99)
-  assert ship.evasion(s) == 0
-}
-
-pub fn a_walking_crew_member_mans_nothing_test() {
-  let s = ship.player() |> without_crew |> with_crew_in(Helm)
-  let s = ship.Ship(..s, crew: list.map(s.crew, fn(c) { Crew(..c, walk: 500) }))
-  assert ship.evasion(s) == 0
-}
-
-pub fn weapons_get_power_in_order_test() {
+pub fn one_shield_layer_per_intact_level_test() {
   let s = ship.player()
-  let costs = list.map(s.weapons, fn(w) { ship.cost(w.kind) })
-  let total = list.fold(costs, 0, fn(a, b) { a + b })
-  assert list.all(ship.powered_weapons(s), fn(on) { on })
-    == { ship.usable(s, Weapons) >= total }
-  let s = ship.remove_power(s, Weapons)
-  let assert [first, ..] = s.weapons
-  let assert [first_on, ..] = ship.powered_weapons(s)
-  assert first_on == { ship.usable(s, Weapons) >= ship.cost(first.kind) }
+  assert ship.max_layers(s) == ship.intact(s, Shields)
+  let s = ship.damage_system(s, Shields, 1)
+  assert ship.max_layers(s) == ship.intact(s, Shields)
+}
+
+pub fn engines_give_evasion_test() {
+  let s = ship.player()
+  let base = ship.evasion(s, 0)
+  assert base == ship.intact(s, Engines) * 10
+  assert ship.evasion(ship.damage_system(s, Engines, 99), 0) == 0
+}
+
+pub fn evading_adds_evasion_for_a_while_test() {
+  let s = ship.player()
+  let base = ship.evasion(s, 0)
+  let s = ship.evade(s, 1000)
+  assert ship.evasion(s, 1000) > base
+  assert ship.evasion(s, 1000 + ship.evade_ms) == base
+}
+
+pub fn evading_has_to_wait_for_the_engines_test() {
+  let s = ship.player() |> ship.evade(1000)
+  let again = ship.evade(s, 2000)
+  assert again == s
+  assert ship.evade_ready(s, 1000 + ship.evade_cooldown)
+}
+
+pub fn weapons_run_while_their_levels_are_intact_test() {
+  let s = ship.player()
+  assert list.all(ship.armed(s), fn(on) { on })
+  let s = ship.damage_system(s, Weapons, 1)
+  let armed = ship.armed(s)
+  assert list.length(list.filter(armed, fn(on) { on }))
+    == ship.intact(s, Weapons)
+  let assert Ok(last) = list.last(armed)
+  assert !last
   let s = ship.damage_system(s, Weapons, 99)
-  assert list.all(ship.powered_weapons(s), fn(on) { !on })
-}
-
-pub fn moving_crew_takes_time_test() {
-  let s = ship.player()
-  let assert [c, ..] = s.crew
-  let assert Ok(target) = ship.room_of(s, Engines)
-  let s = ship.send_crew(s, c.id, target.id)
-  let assert Ok(moved) = list.find(s.crew, fn(m) { m.id == c.id })
-  assert moved.room == target.id
-  assert moved.walk > 0
-}
-
-pub fn sending_crew_to_their_own_room_is_free_test() {
-  let s = ship.player()
-  let assert [c, ..] = s.crew
-  let s = ship.send_crew(s, c.id, c.room)
-  let assert Ok(same) = list.find(s.crew, fn(m) { m.id == c.id })
-  assert same.walk == 0
+  assert list.all(ship.armed(s), fn(on) { !on })
 }

@@ -8,9 +8,10 @@ import etui/style.{type Color, Rgb}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 import spaceduel/duel.{type Mark, type Side, Blocked, Hit, Player}
 import spaceduel/layout
-import spaceduel/ship.{type Ship}
+import spaceduel/ship.{type Ship, type SystemKind, Engines, Shields, Weapons}
 
 pub type Picture =
   fn(Int, Int) -> Option(Color)
@@ -69,25 +70,22 @@ pub fn ship(side: Side, s: Ship, time: Int, marks: List(Mark)) -> Picture {
     list.any(marks, fn(m) {
       m.side == side && m.outcome == Blocked && time - m.at < 300
     })
+  let evading = time < s.evading_until
   let palette = colours(side)
+  let top = gy * 2
+  let bottom = top + 2 * layout.room_height
+  let width = list.length(s.rooms) * layout.room_width
   fn(u, v) {
     let hu = case side {
       Player -> u
       _ -> last_u - u
     }
     let gu = u - gx
-    let top = gy * 2
-    let bottom = top + 2 * 2 * layout.room_height
-    let in_grid =
-      gu >= 0 && gu < 3 * layout.room_width && v >= top && v < bottom
-    case in_grid, gu == 3 * layout.room_width && v >= top && v <= bottom {
-      _, True -> Some(wall)
-      True, _ -> Some(floor(s, gu, v - top, u, v, time, blasts))
-      False, False ->
-        case v == bottom && gu >= 0 && gu <= 3 * layout.room_width {
-          True -> Some(wall)
-          False -> outside(hu, v, s, time, flash, palette)
-        }
+    let gv = v - top
+    let in_grid = gu >= 0 && gu <= width && v >= top && v <= bottom
+    case in_grid {
+      True -> Some(grid(s, side, gu, gv, width, time, blasts))
+      False -> outside(hu, v, s, time, flash, evading, palette)
     }
   }
 }
@@ -115,30 +113,27 @@ fn colours(side: Side) -> Palette {
   }
 }
 
-/// A pixel of the room grid. `gu`, `gv` count from the grid's top left.
-fn floor(
+/// A pixel of the row of rooms. `gu`, `gv` count from its top left corner.
+fn grid(
   s: Ship,
+  side: Side,
   gu: Int,
   gv: Int,
-  u: Int,
-  v: Int,
+  width: Int,
   time: Int,
   blasts: List(#(Int, Int)),
 ) -> Color {
-  let col = gu / layout.room_width
-  let row = gv / { 2 * layout.room_height }
-  let is_wall =
-    gu % layout.room_width == 0 || gv % { 2 * layout.room_height } == 0
-  case is_wall, list.find(s.rooms, fn(r) { r.col == col && r.row == row }) {
-    True, _ -> wall
-    False, Error(Nil) -> wall
+  let id = gu / layout.room_width
+  let x = gu % layout.room_width
+  let is_wall = x == 0 || gu == width || gv == 0 || gv == 2 * layout.room_height
+  case is_wall, ship.room(s, id) {
+    True, _ | _, Error(Nil) -> wall
     False, Ok(room) -> {
-      let base = room_pixel(s, room, u, v, time)
-      case list.key_find(blasts, room.id) {
+      let base = room_pixel(s, side, room.system, x, gv, gu, time)
+      case list.key_find(blasts, id) {
         Ok(age) -> {
-          // Distance from the room's centre, in pixels of the grid.
-          let du = gu - { col * layout.room_width + layout.room_width / 2 }
-          let dv = gv - { row * 2 * layout.room_height + layout.room_height }
+          let du = x - layout.room_width / 2
+          let dv = gv - layout.room_height
           blast(du * du + dv * dv, age, base)
         }
         Error(Nil) -> base
@@ -164,62 +159,109 @@ fn blast(distance2: Int, age: Int, base: Color) -> Color {
   }
 }
 
-fn room_pixel(s: Ship, room: ship.Room, u: Int, v: Int, time: Int) -> Color {
-  let tile = { u + v / 2 } % 2 == 0
-  let damaged = case room.system {
-    Some(kind) ->
-      case ship.system(s, kind) {
-        Ok(sys) -> sys.damage > 0
-        Error(Nil) -> False
-      }
-    None -> False
+/// Floor, and the system's icon drawn on it in a colour that shows its state.
+fn room_pixel(
+  s: Ship,
+  side: Side,
+  kind: SystemKind,
+  x: Int,
+  gv: Int,
+  gu: Int,
+  time: Int,
+) -> Color {
+  let level = case ship.system_of(s, kind) {
+    Ok(sys) -> sys.level
+    Error(Nil) -> 0
   }
-  case room.fire, room.breach, damaged {
-    True, _, _ ->
-      case { u + v + time / 120 } % 3 {
-        0 -> Rgb(255, 120, 30)
-        1 -> Rgb(255, 196, 70)
-        _ -> Rgb(196, 56, 30)
-      }
-    _, True, _ ->
-      case { u * 7 + v * 13 } % 11 == 0 {
-        True -> Rgb(190, 200, 255)
-        False -> Rgb(16, 22, 50)
-      }
-    _, _, True ->
-      case tile {
-        True -> Rgb(98, 52, 58)
-        False -> Rgb(88, 46, 52)
-      }
-    _, _, _ -> room_floor(tile)
+  let working = ship.intact(s, kind)
+  let tile = { gu + gv / 2 } % 2 == 0
+  let floor = case working < level, tile {
+    True, True -> Rgb(92, 50, 56)
+    True, False -> Rgb(82, 44, 50)
+    False, True -> Rgb(62, 66, 84)
+    False, False -> Rgb(54, 58, 74)
   }
-}
-
-pub fn room_floor(tile: Bool) -> Color {
-  case tile {
-    True -> Rgb(62, 66, 84)
-    False -> Rgb(54, 58, 74)
+  // The icon fills rows 4 to 11 of the room, columns 2 to 8.
+  let ix = case side, kind {
+    Player, _ | _, Shields | _, Engines -> x - 2
+    _, Weapons -> 8 - x
+  }
+  case icon(kind, ix, gv - 4) {
+    "." -> floor
+    pixel -> icon_colour(kind, pixel, working, level, x + gv + time / 150)
   }
 }
 
-/// Hull, engine flames and the shield bubble, in the hull's own facing.
+fn icon_colour(
+  kind: SystemKind,
+  pixel: String,
+  working: Int,
+  level: Int,
+  flicker: Int,
+) -> Color {
+  case working, pixel {
+    0, _ ->
+      case flicker % 5 {
+        0 -> Rgb(255, 200, 80)
+        _ -> Rgb(110, 36, 36)
+      }
+    w, _ if w < level -> Rgb(235, 140, 60)
+    _, "*" -> Rgb(255, 170, 60)
+    _, _ ->
+      case kind {
+        Shields -> Rgb(110, 180, 255)
+        Weapons -> Rgb(255, 214, 90)
+        Engines -> Rgb(140, 230, 150)
+      }
+  }
+}
+
+/// One pixel of a system's 7 × 8 icon, "." where there is none.
+fn icon(kind: SystemKind, x: Int, y: Int) -> String {
+  let rows = case kind {
+    Shields -> [
+      ".#####.", "#######", "#######", "#######", ".#####.", ".#####.",
+      "..###..", "...#...",
+    ]
+    Weapons -> [
+      ".......", "##.....", "###....", "#######", "#######", "###....",
+      "##.....", ".......",
+    ]
+    Engines -> [
+      "..###..", ".#####.", ".#####.", "..###..", "..***..", "..***..",
+      "...*...", ".......",
+    ]
+  }
+  case x >= 0 && x < 7 && y >= 0 && y < 8 {
+    False -> "."
+    True ->
+      case list.drop(rows, y) {
+        [row, ..] -> string.slice(row, x, 1)
+        [] -> "."
+      }
+  }
+}
+
+/// Hull, engine flames and the shield glow, in the hull's own facing.
 fn outside(
   u: Int,
   v: Int,
   s: Ship,
   time: Int,
   flash: Bool,
+  evading: Bool,
   p: Palette,
 ) -> Option(Color) {
   case hull(u, v), flame(u, v) {
     True, _ -> Some(hull_pixel(u, v, p))
     False, True ->
-      Some(case { v + time / 90 } % 3 {
-        0 -> Rgb(255, 230, 120)
-        1 -> Rgb(255, 150, 40)
-        _ -> Rgb(220, 80, 30)
+      Some(case { v + u + time / 90 } % 3, evading {
+        0, _ -> Rgb(255, 240, 150)
+        1, True -> Rgb(255, 255, 255)
+        1, False -> Rgb(255, 150, 40)
+        _, _ -> Rgb(220, 80, 30)
       })
-    False, False -> bubble(u, v, s, flash)
+    False, False -> glow(u, v, s, flash)
   }
 }
 
@@ -245,6 +287,8 @@ fn hull(u: Int, v: Int) -> Bool {
   body || nose || pods || core || fins
 }
 
+/// Engine flames behind the pods. They burn white during an evasive
+/// manoeuvre.
 fn flame(u: Int, v: Int) -> Bool {
   u == 0 && { { v >= 4 && v <= 7 } || { v >= 16 && v <= 19 } }
 }
@@ -267,7 +311,7 @@ fn hull_pixel(u: Int, v: Int, p: Palette) -> Color {
 
 /// A glow hugging the hull, one pixel deep per shield layer, brighter just
 /// after it stopped a shot.
-fn bubble(u: Int, v: Int, s: Ship, flash: Bool) -> Option(Color) {
+fn glow(u: Int, v: Int, s: Ship, flash: Bool) -> Option(Color) {
   let near = fn(r) {
     use found, du <- int.range(-r, r + 1, False)
     use found, dv <- int.range(-r, r + 1, found)
