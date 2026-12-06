@@ -32,6 +32,8 @@ MUTATIONS = [
      "  kind == LanceMissile\n", "  False\n"),
     ("shields need two layers to block", DUEL,
      "!ship.is_missile(kind) && s.layers > 0", "!ship.is_missile(kind) && s.layers > 1"),
+    ("a volley does not wait", DUEL,
+     "!pair.1 || { pair.0 }.charge >= ship.charge_time({ pair.0 }.kind)", "True"),
     ("fires never go out", DUEL,
      "_, _ if r.fire && work >= fire_out_ms ->", "_, _ if r.fire && work >= 999_999 ->"),
     ("air thins fast without an oxygen system", DUEL,

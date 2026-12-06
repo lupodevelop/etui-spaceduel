@@ -186,48 +186,96 @@ fn say(d: Duel, text: String, tone: Tone) -> Duel {
 
 // ─── Weapons ─────────────────────────────────────────────────────
 
+/// Weapons in the next volley: powered, aimed, and with ammunition if they
+/// need it.
+pub fn in_volley(s: Ship) -> List(Bool) {
+  list.zip(s.weapons, ship.powered_weapons(s))
+  |> list.map(fn(pair) {
+    let #(w, on) = pair
+    on
+    && option.is_some(w.target)
+    && { !ship.is_missile(w.kind) || s.missiles > 0 }
+  })
+}
+
+/// Time until a ship's next volley, in ms, or `Error(Nil)` when no weapon is
+/// aimed and running.
+pub fn next_volley(s: Ship) -> Result(Int, Nil) {
+  list.zip(s.weapons, in_volley(s))
+  |> list.filter_map(fn(pair) {
+    case pair.1 {
+      True -> Ok(ship.charge_time({ pair.0 }.kind) - { pair.0 }.charge)
+      False -> Error(Nil)
+    }
+  })
+  |> list.max(int.compare)
+}
+
+/// Charge the powered weapons, faster with someone in the weapons room. The
+/// aimed ones hold their charge until all of them are full, then fire
+/// together, so their shots arrive close enough to overwhelm the shields.
 fn attack(d: Duel, side: Side) -> Duel {
-  let attacker = get(d, side)
-  let bonus = case ship.manned(attacker, ship.Weapons) {
+  let s = get(d, side)
+  let bonus = case ship.manned(s, ship.Weapons) {
     True -> step / 5
     False -> 0
   }
-  let #(#(d, missiles), weapons) =
-    list.zip(attacker.weapons, ship.powered_weapons(attacker))
-    |> list.map_fold(#(d, attacker.missiles), fn(acc, pair) {
-      let #(d, missiles) = acc
+  let weapons =
+    list.zip(s.weapons, ship.powered_weapons(s))
+    |> list.map(fn(pair) {
       let #(w, on) = pair
-      let full = ship.charge_time(w.kind)
-      let charge = int.min(w.charge + step + bonus, full)
-      let missile = ship.is_missile(w.kind)
-      case on, w.target {
-        False, _ -> #(acc, Weapon(..w, charge: 0))
-        True, Some(room) if charge >= full && { !missile || missiles > 0 } -> {
-          let d = volley(d, side, w.kind, room)
-          let missiles = case missile {
+      case on {
+        True ->
+          Weapon(
+            ..w,
+            charge: int.min(w.charge + step + bonus, ship.charge_time(w.kind)),
+          )
+        False -> Weapon(..w, charge: 0)
+      }
+    })
+  let s = Ship(..s, weapons:)
+  let volley = in_volley(s)
+  let ready =
+    list.zip(s.weapons, volley)
+    |> list.all(fn(pair) {
+      !pair.1 || { pair.0 }.charge >= ship.charge_time({ pair.0 }.kind)
+    })
+  case ready && list.contains(volley, True) {
+    False -> put(d, side, s)
+    True -> fire(d, side, s, volley)
+  }
+}
+
+fn fire(d: Duel, side: Side, s: Ship, volley: List(Bool)) -> Duel {
+  let #(#(shots, missiles), weapons) =
+    list.zip(s.weapons, volley)
+    |> list.map_fold(#([], s.missiles), fn(acc, pair) {
+      let #(shots, missiles) = acc
+      case pair {
+        #(Weapon(target: Some(room), ..) as w, True) -> {
+          let first = list.length(shots)
+          let new =
+            list.repeat(Nil, ship.shots(w.kind))
+            |> list.index_map(fn(_, i) {
+              let fired = d.time + { first + i } * volley_gap
+              Shot(
+                from: side,
+                kind: w.kind,
+                room:,
+                fired:,
+                lands: fired + flight(w.kind),
+              )
+            })
+          let missiles = case ship.is_missile(w.kind) {
             True -> missiles - 1
             False -> missiles
           }
-          #(#(d, missiles), Weapon(..w, charge: 0))
+          #(#(list.append(shots, new), missiles), Weapon(..w, charge: 0))
         }
-        True, _ -> #(acc, Weapon(..w, charge:))
+        #(w, _) -> #(acc, w)
       }
     })
-  put(d, side, Ship(..get(d, side), weapons:, missiles:))
-}
-
-fn volley(d: Duel, from: Side, kind: WeaponKind, room: Int) -> Duel {
-  let shots =
-    list.repeat(Nil, ship.shots(kind))
-    |> list.index_map(fn(_, i) {
-      Shot(
-        from:,
-        kind:,
-        room:,
-        fired: d.time + i * volley_gap,
-        lands: d.time + i * volley_gap + flight(kind),
-      )
-    })
+  let d = put(d, side, Ship(..s, weapons:, missiles:))
   Duel(..d, shots: list.append(d.shots, shots))
 }
 

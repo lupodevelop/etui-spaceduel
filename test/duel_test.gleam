@@ -275,7 +275,7 @@ pub fn targeting_sets_the_player_weapon_test() {
   let d = duel()
   let target = room_id(d.enemy, Shields)
   let d = duel.target(d, 1, target)
-  let assert [_, w] = d.player.weapons
+  let assert [_, w, ..] = d.player.weapons
   assert w.target == Some(target)
 }
 
@@ -313,4 +313,47 @@ pub fn a_shot_takes_time_to_land_test() {
   let d = duel.advance(d, flight)
   assert d.enemy.hull < d.enemy.max_hull
   assert d.shots == []
+}
+
+pub fn a_volley_waits_for_every_aimed_weapon_test() {
+  let d = duel()
+  let target = room_id(d.enemy, Weapons)
+  let slow = Weapon(kind: LanceMissile, charge: 0, target: Some(target))
+  let player =
+    Ship(..arm(d.player, [charged(PulseLaser, target), slow]), missiles: 1)
+  let d = Duel(..d, player:) |> duel.advance(1000)
+  assert d.shots == []
+  let d = duel.advance(d, ship.charge_time(LanceMissile) + flight)
+  assert d.player.missiles == 0
+  assert d.enemy.hull < d.enemy.max_hull
+}
+
+pub fn an_idle_weapon_does_not_hold_the_volley_test() {
+  let d = duel()
+  let target = room_id(d.enemy, Weapons)
+  let idle = Weapon(kind: LanceMissile, charge: 0, target: None)
+  let d =
+    Duel(..d, player: arm(d.player, [charged(PulseLaser, target), idle]))
+    |> duel.advance(200)
+  assert list.length(d.shots) == ship.shots(PulseLaser)
+}
+
+pub fn a_missile_without_ammo_does_not_hold_the_volley_test() {
+  let d = duel()
+  let target = room_id(d.enemy, Weapons)
+  let empty = Weapon(kind: LanceMissile, charge: 0, target: Some(target))
+  let player =
+    Ship(..arm(d.player, [charged(PulseLaser, target), empty]), missiles: 0)
+  let d = Duel(..d, player:) |> duel.advance(200)
+  assert list.length(d.shots) == ship.shots(PulseLaser)
+}
+
+pub fn the_next_volley_counts_down_test() {
+  let d = duel()
+  assert duel.next_volley(d.player) == Error(Nil)
+  let target = room_id(d.enemy, Weapons)
+  let d = duel.target(d, 0, target)
+  let assert Ok(first) = duel.next_volley(d.player)
+  let assert Ok(later) = duel.next_volley(duel.advance(d, 1000).player)
+  assert later < first
 }
